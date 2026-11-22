@@ -1,4 +1,5 @@
 <script setup lang="ts">
+defineOptions({ name: 'OutlineListenView' });
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { Headset, Refresh, VideoPause, VideoPlay } from '@element-plus/icons-vue';

@@ -63,4 +63,53 @@ class BiliTranscriptStoreTest {
         assertThrows(ApiException.class, () -> store().get("../../secret"));
         assertThrows(ApiException.class, () -> store().delete("../x"));
     }
+
+    @Test
+    void foldersMoveAndDeleteReturnItemsToUncategorized() throws Exception {
+        BiliTranscriptStore store = store();
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("title", "待分类文稿");
+        meta.put("source", "subtitle");
+        String id = String.valueOf(store.save(meta, "正文").get("id"));
+
+        // 新记录默认未分类，旧数据也按 transcript 处理
+        List<Map<String, Object>> initial = store.list();
+        assertEquals(null, initial.get(0).get("folderId"));
+        assertEquals("transcript", initial.get(0).get("kind"));
+
+        Map<String, Object> folder = store.createFolder("读书笔记");
+        String folderId = String.valueOf(folder.get("id"));
+        assertEquals(1, store.folders().size());
+        assertEquals(1, store.move(List.of(id), folderId));
+        assertEquals(folderId, store.list().get(0).get("folderId"));
+
+        // 删除文件夹：文稿回到未分类，正文仍可读
+        assertEquals(1, store.deleteFolder(folderId));
+        assertEquals(0, store.folders().size());
+        assertEquals(null, store.list().get(0).get("folderId"));
+        assertEquals("正文", store.get(id).get("text"));
+    }
+
+    @Test
+    void savesSummaryAsSeparateKind() throws Exception {
+        BiliTranscriptStore store = store();
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("title", "来源视频");
+        String sourceId = String.valueOf(store.save(source, "原文").get("id"));
+
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("title", "来源视频 · AI 总结");
+        summary.put("kind", "summary");
+        summary.put("sourceId", sourceId);
+        String summaryId = String.valueOf(store.save(summary, "总结正文").get("id"));
+
+        assertEquals(2, store.list().size());
+        Map<String, Object> savedSummary = store.list().stream()
+                .filter((item) -> summaryId.equals(item.get("id")))
+                .findFirst().orElseThrow();
+        assertEquals("summary", savedSummary.get("kind"));
+        assertEquals(sourceId, savedSummary.get("sourceId"));
+        assertEquals("原文", store.get(sourceId).get("text"));
+        assertEquals("总结正文", store.get(summaryId).get("text"));
+    }
 }

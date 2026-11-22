@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import type { InspirationSettings } from './inspirationApi';
 import { saveSettings } from './inspirationApi';
+import { REASONING_OPTIONS } from './novelSettings';
 
 const props = defineProps<{ modelValue: boolean; settings: InspirationSettings }>();
 const emit = defineEmits<{ (event: 'update:modelValue', value: boolean): void; (event: 'saved', value: InspirationSettings): void }>();
@@ -62,6 +63,18 @@ async function save(): Promise<void> {
       <el-form-item label="Max Tokens">
         <el-input-number v-model="form.maxTokens" :min="256" :max="32768" :step="512" controls-position="right" class="full" />
         <div class="hint">单次推演的最大输出长度；长正文建议 4096 以上。</div>
+      </el-form-item>
+
+      <el-form-item label="深度思考">
+        <el-switch v-model="form.enableThinking" />
+        <div class="hint">关闭后直接输出，耗时更短；开启后复杂剧情推演更稳。</div>
+      </el-form-item>
+
+      <el-form-item label="思考深度">
+        <el-select v-model="form.reasoningEffort" class="full" :disabled="!form.enableThinking">
+          <el-option v-for="item in REASONING_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
+        </el-select>
+        <div class="hint">none 不思考、low 浅、high 标准、max 最深。</div>
       </el-form-item>
 
       <el-form-item label="并行推演数">

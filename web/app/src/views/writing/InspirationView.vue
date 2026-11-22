@@ -1,4 +1,5 @@
 <script setup lang="ts">
+defineOptions({ name: 'InspirationView' });
 /**
  * 网页端「小说灵感」：把移动端的推演 / 对话 / 人物卡 / 大纲注入搬过来。
  * 推演每次并行生成多个候选，选中一个作为故事事实，再继续往后推。

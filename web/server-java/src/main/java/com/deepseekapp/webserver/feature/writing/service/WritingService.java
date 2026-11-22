@@ -1,6 +1,7 @@
 package com.deepseekapp.webserver.feature.writing.service;
 
 import com.deepseekapp.webserver.config.AppProperties;
+import com.deepseekapp.webserver.ai.AiSettings;
 import com.deepseekapp.webserver.util.Json;
 import com.deepseekapp.webserver.web.ApiException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -105,9 +106,7 @@ public class WritingService {
         payload.put("stream", true);
         payload.put("temperature", numOf(settings.get("temperature"), structure ? 0.6 : 0.9));
         payload.put("max_tokens", intOf(settings.get("maxTokens"), 4096));
-        if (!enableThinking(settings)) {
-            payload.put("thinking", Map.of("type", "disabled"));
-        }
+        applyThinking(payload, settings);
 
         HttpResponse<InputStream> response;
         try {
@@ -158,9 +157,7 @@ public class WritingService {
         payload.put("stream", false);
         payload.put("temperature", numOf(settings.get("temperature"), 1.2));
         payload.put("max_tokens", intOf(settings.get("maxTokens"), Math.min(1200 + count * 700, 6000)));
-        if (!enableThinking(settings)) {
-            payload.put("thinking", Map.of("type", "disabled"));
-        }
+        applyThinking(payload, settings);
 
         HttpResponse<String> response;
         try {
@@ -507,6 +504,18 @@ public class WritingService {
             return bool;
         }
         return !"0".equals(String.valueOf(value));
+    }
+
+    /** 关闭深度思考时显式禁用；开启时按设置传 reasoning_effort（none/low/high/max）。 */
+    private static void applyThinking(Map<String, Object> payload, Map<String, Object> settings) {
+        if (!enableThinking(settings)) {
+            payload.put("thinking", Map.of("type", "disabled"));
+            return;
+        }
+        String effort = AiSettings.normalizeEffort(str(settings.get("reasoningEffort")));
+        if (effort != null) {
+            payload.put("reasoning_effort", effort);
+        }
     }
 
     /** deepseek-pro 是 App 里的展示名，调用 API 时换成实际模型名 */

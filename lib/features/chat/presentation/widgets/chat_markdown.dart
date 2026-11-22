@@ -5,7 +5,7 @@
 // Markdown，复制到剪贴板时仍走 markdown_cleaner 的纯文本清洗。
 //
 // 样式全部取自 AppPalette，浅色 / 深色主题共用同一套排版：
-// - 正文 13sp / 1.5 行高，与原来的聊天气泡字号一致；
+// - 正文 12sp / 1.5 行高，与当前聊天气泡字号一致；
 // - 行内代码与代码块用等宽字体 + surfaceMuted 底；
 // - 表格窄屏时横向滚动，避免撑破气泡。
 import 'package:flutter/material.dart';

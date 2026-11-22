@@ -210,10 +210,13 @@ class _MessageBubbleState extends State<MessageBubble> {
   }
 
   Widget _buildThinkingSection(AppPalette p) {
-    return GestureDetector(
+    final card = GestureDetector(
       onTap: () => setState(() => _showThinking = !_showThinking),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        padding: EdgeInsets.symmetric(
+          horizontal: _showThinking ? 8 : 5,
+          vertical: _showThinking ? 6 : 5,
+        ),
         decoration: BoxDecoration(
           color: p.surfaceMuted,
           borderRadius: BorderRadius.circular(8),
@@ -225,33 +228,53 @@ class _MessageBubbleState extends State<MessageBubble> {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.psychology, size: 14, color: p.textTertiary),
-                const SizedBox(width: 4),
-                Text(
-                  '思考过程',
-                  style: TextStyle(fontSize: 11, color: p.textTertiary),
+                Icon(
+                  Icons.psychology,
+                  size: _showThinking ? 14 : 12,
+                  color: p.textTertiary,
                 ),
-                const SizedBox(width: 4),
+                const SizedBox(width: 3),
+                Flexible(
+                  child: Text(
+                    _showThinking ? '思考过程' : '思考',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: _showThinking ? 11 : 10,
+                      color: p.textTertiary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 2),
                 Icon(
                   _showThinking
                       ? Icons.keyboard_arrow_up
                       : Icons.keyboard_arrow_down,
-                  size: 14,
+                  size: _showThinking ? 14 : 12,
                   color: p.textTertiary,
                 ),
               ],
             ),
             if (_showThinking) ...[
               const SizedBox(height: 6),
+              // 生成中用轻量 Text；只有展开后才用可选择的 Markdown/SelectableText。
               ChatMarkdown(
                 widget.message.thinkingText!,
                 fontSize: 11,
                 textColor: p.textSecondary,
+                selectable: true,
               ),
             ],
           ],
         ),
       ),
+    );
+
+    if (_showThinking) return card;
+    // 折叠态只占正文宽度的 1/3；展开后恢复全宽，保证长思考可读。
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: FractionallySizedBox(widthFactor: 1 / 3, child: card),
     );
   }
 

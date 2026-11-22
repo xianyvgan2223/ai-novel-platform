@@ -15,8 +15,9 @@ import '../../application/chat_controller.dart';
 import '../../application/setting_controller.dart';
 import '../../domain/chat_message.dart';
 import '../chat_page.dart'; // ChatPage（面板“展开”时打开完整聊天页）
-import 'chat_markdown.dart';
+import '../markdown_cleaner.dart';
 import 'message_bubble.dart';
+import 'streaming_markdown.dart';
 
 /// 悬浮球直径
 const double _kBallSize = 48;
@@ -907,19 +908,15 @@ class _MiniChatPanelState extends ConsumerState<_MiniChatPanel> {
 }
 
 /// 迷你面板内的流式实时气泡（打字机效果）
-class _MiniStreamingBubble extends ConsumerWidget {
+///
+/// 与主聊天页一致：外壳不订阅控制器，思考 / 正文 / 状态各自 select。
+class _MiniStreamingBubble extends StatelessWidget {
   const _MiniStreamingBubble();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final p = context.palette;
-    final chat = ref.watch(chatProvider);
-    final hasPhase1 = chat.phase1Text.isNotEmpty;
-    final phase1Visible = hasPhase1 && chat.streamingText.isEmpty;
-    final phase2Visible = chat.streamingText.isNotEmpty;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
+  Widget build(BuildContext context) {
+    return const Padding(
+      padding: EdgeInsets.only(bottom: 12),
       child: Align(
         alignment: Alignment.centerLeft,
         // 助手输出占满迷你面板可用宽度
@@ -928,65 +925,82 @@ class _MiniStreamingBubble extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (chat.streamingThinking.isNotEmpty)
-                _buildThinkingBox(chat.streamingThinking, p),
-              if (phase1Visible) _buildContentBox(chat.phase1Text, p),
-              if (phase2Visible)
-                _buildContentBox(
-                  hasPhase1
-                      ? '${chat.phase1Text}\n\n${chat.streamingText}'
-                      : chat.streamingText,
-                  p,
-                ),
-              if (chat.streamingText.isEmpty &&
-                  chat.streamingThinking.isEmpty &&
-                  !hasPhase1)
-                const Align(
-                  alignment: Alignment.centerLeft,
-                  child: _MiniLoading(),
-                ),
-              if (phase1Visible)
-                const Align(
-                  alignment: Alignment.centerLeft,
-                  child: _MiniLoading(),
-                ),
+              _MiniStreamingThinking(),
+              _MiniStreamingAnswer(),
+              _MiniStreamingStatus(),
             ],
           ),
         ),
       ),
     );
   }
+}
 
-  Widget _buildThinkingBox(String thinking, AppPalette p) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      decoration: BoxDecoration(
-        color: p.surfaceMuted,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: p.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.psychology, size: 14, color: p.textTertiary),
-              const SizedBox(width: 4),
-              Text(
-                '思考中...',
-                style: TextStyle(fontSize: 11, color: p.textTertiary),
+class _MiniStreamingThinking extends ConsumerWidget {
+  const _MiniStreamingThinking();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final thinking = ref.watch(chatProvider.select((c) => c.streamingThinking));
+    if (thinking.isEmpty) return const SizedBox.shrink();
+
+    final p = context.palette;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color: p.surfaceMuted,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: p.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.psychology, size: 14, color: p.textTertiary),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    '思考中...',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: p.textTertiary),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              stripMarkdownForChat(thinking),
+              style: TextStyle(
+                fontSize: 11,
+                height: 1.5,
+                color: p.textSecondary,
               ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          ChatMarkdown(thinking, fontSize: 11, textColor: p.textSecondary),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }
+}
 
-  Widget _buildContentBox(String text, AppPalette p) {
+class _MiniStreamingAnswer extends ConsumerWidget {
+  const _MiniStreamingAnswer();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (phase1, text) = ref.watch(
+      chatProvider.select((c) => (c.phase1Text, c.streamingText)),
+    );
+    if (phase1.isEmpty && text.isEmpty) return const SizedBox.shrink();
+
+    final p = context.palette;
+    final body = phase1.isEmpty ? text : '$phase1\n\n$text';
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
@@ -997,8 +1011,30 @@ class _MiniStreamingBubble extends ConsumerWidget {
           bottomRight: Radius.circular(12),
         ),
       ),
-      child: ChatMarkdown(text),
+      child: StreamingMarkdown(body),
     );
+  }
+}
+
+class _MiniStreamingStatus extends ConsumerWidget {
+  const _MiniStreamingStatus();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final flags = ref.watch(
+      chatProvider.select(
+        (c) => (
+          phase1: c.phase1Text.isNotEmpty,
+          text: c.streamingText.isNotEmpty,
+          thinking: c.streamingThinking.isNotEmpty,
+        ),
+      ),
+    );
+    final showInitial = !flags.phase1 && !flags.text && !flags.thinking;
+    final showSearch = flags.phase1 && !flags.text;
+    if (!showInitial && !showSearch) return const SizedBox.shrink();
+
+    return const Align(alignment: Alignment.centerLeft, child: _MiniLoading());
   }
 }
 

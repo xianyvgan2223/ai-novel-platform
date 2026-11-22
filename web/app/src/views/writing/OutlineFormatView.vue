@@ -1,4 +1,5 @@
 <script setup lang="ts">
+defineOptions({ name: 'OutlineFormatView' });
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';

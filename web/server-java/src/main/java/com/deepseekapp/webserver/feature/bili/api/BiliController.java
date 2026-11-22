@@ -1,6 +1,7 @@
 package com.deepseekapp.webserver.feature.bili.api;
 
 import com.deepseekapp.webserver.feature.bili.service.BiliSettingsService;
+import com.deepseekapp.webserver.feature.bili.service.BiliSummaryService;
 import com.deepseekapp.webserver.feature.bili.service.BiliTranscriptService;
 import com.deepseekapp.webserver.feature.bili.service.BiliTranscriptStore;
 import com.deepseekapp.webserver.util.Json;
@@ -21,7 +22,9 @@ import org.springframework.web.bind.annotation.RestController;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -40,12 +43,14 @@ public class BiliController {
     private final BiliTranscriptService service;
     private final BiliSettingsService settingsService;
     private final BiliTranscriptStore transcriptStore;
+    private final BiliSummaryService summaryService;
 
     public BiliController(BiliTranscriptService service, BiliSettingsService settingsService,
-                          BiliTranscriptStore transcriptStore) {
+                          BiliTranscriptStore transcriptStore, BiliSummaryService summaryService) {
         this.service = service;
         this.settingsService = settingsService;
         this.transcriptStore = transcriptStore;
+        this.summaryService = summaryService;
     }
 
     @PostMapping("/resolve")
@@ -176,6 +181,103 @@ public class BiliController {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("id", id);
         data.put("deleted", deleted);
+        return Api.ok(data);
+    }
+
+    /** SSE：围绕一条文稿进行 AI 总结 / 多轮追问。 */
+    @PostMapping("/transcripts/{id}/chat")
+    public void chat(@PathVariable("id") String id,
+                     @RequestBody(required = false) Map<String, Object> body,
+                     HttpServletResponse response) throws IOException {
+        Map<String, Object> payload = body == null ? Map.of() : body;
+        // 密钥 / 文稿问题在写流之前抛，前端拿到普通 JSON 错误
+        summaryService.requireReady(id);
+
+        response.setContentType("text/event-stream;charset=UTF-8");
+        response.setHeader("Cache-Control", "no-cache, no-transform");
+        response.setHeader("Connection", "keep-alive");
+        response.setHeader("X-Accel-Buffering", "no");
+        response.flushBuffer();
+
+        OutputStream out = response.getOutputStream();
+        long startedAt = System.currentTimeMillis();
+        try {
+            summaryService.stream(id, payload, (delta) -> {
+                Map<String, Object> event = new LinkedHashMap<>();
+                event.put("type", "delta");
+                event.put("text", delta);
+                writeEvent(out, event);
+            });
+            Map<String, Object> done = new LinkedHashMap<>();
+            done.put("type", "done");
+            done.put("elapsedMs", System.currentTimeMillis() - startedAt);
+            writeEvent(out, done);
+        } catch (IOException e) {
+            // 浏览器中途断开，停止写入
+        } catch (Exception e) {
+            safeWriteError(out, e.getMessage() == null ? "AI 总结失败" : e.getMessage());
+        }
+    }
+
+    /** 保存一条 AI 总结为独立记录，不覆盖原文稿。 */
+    @PostMapping("/summaries")
+    public Map<String, Object> saveSummary(@RequestBody(required = false) Map<String, Object> body) throws IOException {
+        Map<String, Object> payload = body == null ? Map.of() : body;
+        return Api.ok(summaryService.saveSummary(payload));
+    }
+
+    /* ── 文稿文件夹 ── */
+
+    @GetMapping("/folders")
+    public Map<String, Object> folders() {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("folders", transcriptStore.folders());
+        return Api.ok(data);
+    }
+
+    @PostMapping("/folders")
+    public Map<String, Object> createFolder(@RequestBody(required = false) Map<String, Object> body) {
+        Map<String, Object> payload = body == null ? Map.of() : body;
+        return Api.ok(transcriptStore.createFolder(strOf(payload.get("name"))));
+    }
+
+    @PutMapping("/folders/{id}")
+    public Map<String, Object> renameFolder(@PathVariable("id") String id,
+                                             @RequestBody(required = false) Map<String, Object> body) {
+        Map<String, Object> payload = body == null ? Map.of() : body;
+        return Api.ok(transcriptStore.renameFolder(id, strOf(payload.get("name"))));
+    }
+
+    @DeleteMapping("/folders/{id}")
+    public Map<String, Object> deleteFolder(@PathVariable("id") String id) {
+        int moved = transcriptStore.deleteFolder(id);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("id", id);
+        data.put("movedToUncategorized", moved);
+        return Api.ok(data);
+    }
+
+    /** 批量移动文稿到文件夹；folderId=null 表示移到「未分类」。 */
+    @PostMapping("/transcripts/move")
+    public Map<String, Object> moveTranscripts(@RequestBody(required = false) Map<String, Object> body) {
+        Map<String, Object> payload = body == null ? Map.of() : body;
+        List<String> ids = new ArrayList<>();
+        if (payload.get("ids") instanceof List<?> list) {
+            for (Object item : list) {
+                String value = strOf(item);
+                if (!value.isEmpty()) {
+                    ids.add(value);
+                }
+            }
+        }
+        String folderId = payload.get("folderId") == null ? null : strOf(payload.get("folderId"));
+        if (folderId != null && folderId.isEmpty()) {
+            folderId = null;
+        }
+        int moved = transcriptStore.move(ids, folderId);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("moved", moved);
+        data.put("folderId", folderId);
         return Api.ok(data);
     }
 

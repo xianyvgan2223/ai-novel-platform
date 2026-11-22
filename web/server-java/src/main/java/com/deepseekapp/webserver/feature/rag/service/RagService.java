@@ -67,7 +67,10 @@ public class RagService {
             "判断下面这段小说开头是否存在章节标题行，并按系统要求输出 JSON。";
 
     /** 章节判断只需要一小段 JSON：低温、限长，避免拖慢导入。 */
-    private static final AiSettings AI_CHAPTER_OPTIONS = new AiSettings("", 0.1, 500, null, true);
+    // 章节识别的 AI 规则；模型 / 思考深度跟随「导入设置」里的 AI 配置。
+    private AiSettings chapterOptions() {
+        return new AiSettings(ragSettings.model(), 0.1, 500, null, true, ragSettings.reasoningEffort());
+    }
 
     private static final int WINDOW_MIN = 4000;
     private static final int WINDOW_MAX = 30000;
@@ -420,7 +423,7 @@ public class RagService {
         try {
             raw = ai.complete(AI_CHAPTER_SYSTEM,
                     AI_CHAPTER_INSTRUCTION + "\n\n<novel>\n" + sample + "\n</novel>",
-                    AI_CHAPTER_OPTIONS);
+                    chapterOptions());
         } catch (RuntimeException e) {
             return aiChapterGiveUp(job, parsed, "AI 章节识别失败：" + readableError(e));
         }
@@ -693,7 +696,9 @@ public class RagService {
         Exception last = null;
         for (int attempt = 0; attempt < 3; attempt++) {
             try {
-                String answer = ai.complete(SCENE_EXTRACT_SYSTEM, user, new AiSettings("", 0.25, 8192, ""));
+                String answer = ai.complete(SCENE_EXTRACT_SYSTEM, user,
+                        new AiSettings(ragSettings.model(), ragSettings.temperature(), 8192, "",
+                                false, ragSettings.reasoningEffort()));
                 window.rawOutput = answer == null ? "" : answer;
                 List<SceneDraft> scenes = parseScenes(answer);
                 if (scenes.isEmpty()) {
@@ -1149,7 +1154,8 @@ public class RagService {
         );
         String draft;
         try {
-            draft = ai.complete(system, user, new AiSettings("", 0.9, 8192, ""));
+            draft = ai.complete(system, user,
+                    new AiSettings(ragSettings.model(), 0.9, 8192, "", false, ragSettings.reasoningEffort()));
         } catch (Exception e) {
             throw new ApiException(502, "仿写失败：" + readableError(e));
         }

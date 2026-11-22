@@ -634,6 +634,8 @@ export function aiSettings(settings: InspirationSettings): AiRequestSettings {
     model: settings.model,
     temperature: settings.temperature,
     maxTokens: settings.maxTokens,
+    enableThinking: settings.enableThinking,
+    reasoningEffort: settings.reasoningEffort,
   };
 }
 

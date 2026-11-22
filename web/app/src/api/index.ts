@@ -4,7 +4,8 @@ import type {
   Catalog, ChapterGeneratePayload, ChapterRewritePayload, ChapterRewriteResult, ConflictInfo, DbKey, DeleteResult,
   DeviceList, DrawPayload, DrawResult, HealthInfo, ImportReport, OptimizePayload, OutlineEditPayload,
   OutlineFormatPayload, BattleGeneratePayload,
-  BiliExtractPayload, BiliSettingsInfo, BiliSettingsSaveResult, BiliSubtitle, BiliVideoInfo, BiliTranscriptDetail, BiliTranscriptSummary,
+  BiliExtractPayload, BiliFolder, BiliSettingsInfo, BiliSettingsSaveResult, BiliSubtitle, BiliSummarySavePayload,
+  BiliVideoInfo, BiliTranscriptDetail, BiliTranscriptSummary, AiRequestSettings,
   OutlineChatPayload,
   OutlineGeneratePayload, OutlineSplitPayload, OutlineSplitResult, PagedMeta, Row, Stats, SyncOverview,
   SyncRequestInfo, WriteResult, RagStatus, RagScene, RagJob, RagImportResult, RagSearchResult, RagImitateResult,
@@ -164,9 +165,30 @@ export const api = {
     transcripts: () => get<{ transcripts: BiliTranscriptSummary[] }>('/api/bili/transcripts'),
     /** 单条提取记录（含完整正文） */
     transcript: (id: string) => get<BiliTranscriptDetail>('/api/bili/transcripts/' + encodeURIComponent(id)),
-    /** 删除一条提取记录 */
+    /** 删除一条文稿（原文稿或 AI 总结） */
     deleteTranscript: (id: string) =>
       del<{ id: string; deleted: boolean }>('/api/bili/transcripts/' + encodeURIComponent(id)),
+    /** SSE：基于当前文稿进行 AI 总结 / 多轮追问 */
+    chat: (
+      id: string,
+      messages: Array<{ role: string; content: string }>,
+      settings: AiRequestSettings | undefined,
+      handlers: StreamHandlers,
+      signal?: AbortSignal,
+    ) => postStream('/api/bili/transcripts/' + encodeURIComponent(id) + '/chat', { messages, settings }, handlers, signal),
+    /** 把一条 AI 回答另存为独立总结记录 */
+    saveSummary: (payload: BiliSummarySavePayload) =>
+      post<BiliTranscriptDetail>('/api/bili/summaries', payload),
+    /** 文稿文件夹 */
+    folders: () => get<{ folders: BiliFolder[] }>('/api/bili/folders'),
+    createFolder: (name: string) => post<BiliFolder>('/api/bili/folders', { name }),
+    renameFolder: (id: string, name: string) =>
+      put<BiliFolder>('/api/bili/folders/' + encodeURIComponent(id), { name }),
+    deleteFolder: (id: string) =>
+      del<{ id: string; movedToUncategorized: number }>('/api/bili/folders/' + encodeURIComponent(id)),
+    /** 批量移动文稿到文件夹（folderId=null 表示未分类） */
+    moveTranscripts: (ids: string[], folderId: string | null) =>
+      post<{ moved: number; folderId: string | null }>('/api/bili/transcripts/move', { ids, folderId }),
     /** SESSDATA / 转写环境配置概况（脱敏） */
     settings: () => get<BiliSettingsInfo>('/api/bili/settings'),
     /** 保存 SESSDATA（服务端会先校验有效性） */

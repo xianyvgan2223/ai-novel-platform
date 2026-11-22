@@ -19,6 +19,23 @@ const store = useServerStore();
 const agent = useAgentStore();
 const route = useRoute();
 
+/**
+ * 这些页面可能正在流式生成：用 KeepAlive 保留组件实例，
+ * 切走时不断流，切回来仍能看到正在生成的内容与进度。
+ */
+const keepAliveViews: string[] = [
+  'OutlineGenerateView',
+  'OutlineEditView',
+  'OutlineConvertView',
+  'OutlineFormatView',
+  'ChapterWriteView',
+  'AiBattleView',
+  'WritingToolsView',
+  'InspirationView',
+  'BiliTranscriptView',
+  'RagView',
+];
+
 // ── 侧栏宽度 / 收起状态 ──
 const SIDEBAR_WIDTH_KEY = 'dsh.sidebarWidth';
 const SIDEBAR_COLLAPSED_KEY = 'dsh.sidebarCollapsed';
@@ -539,10 +556,13 @@ onMounted(() => {
           :description="store.lastError + ' —— 请先启动服务端（web/server-java 目录执行 mvnw spring-boot:run），然后点右上角刷新。'"
           style="margin: 18px 28px 0"
         />
-        <router-view v-slot="{ Component }">
+        <router-view v-slot="{ Component, route: currentRoute }">
           <transition name="fade-slide" mode="out-in">
             <!-- 换设备时整个页面重建：所有按 device 取数的页面都会重新 onMounted 加载，避免还显示上一台设备的数据 -->
-            <component :is="Component" :key="deviceEpoch" />
+            <!-- 生成中的页面留在缓存里，切到别的页面也不会中止流式请求 -->
+            <KeepAlive :key="deviceEpoch" :include="keepAliveViews" :max="12">
+              <component :is="Component" :key="currentRoute.fullPath" />
+            </KeepAlive>
           </transition>
         </router-view>
       </main>

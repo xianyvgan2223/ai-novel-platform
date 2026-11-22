@@ -1,4 +1,5 @@
 <script setup lang="ts">
+defineOptions({ name: 'AiBattleView' });
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { CopyDocument, Delete, MagicStick, Refresh, Setting, VideoPause } from '@element-plus/icons-vue';

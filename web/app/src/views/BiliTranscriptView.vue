@@ -1,12 +1,20 @@
 <script setup lang="ts">
+defineOptions({ name: 'BiliTranscriptView' });
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { CopyDocument, Delete, Download, Link, Refresh, VideoPlay, VideoPause } from '@element-plus/icons-vue';
+import {
+  CopyDocument, Delete, Download, Edit, Folder, FolderAdd, Link, Rank, Refresh, Setting, VideoPlay, VideoPause,
+} from '@element-plus/icons-vue';
 import { api, formatTime } from '@/api';
 import type {
-  BiliExtractDoneInfo, BiliSettingsInfo, BiliSubtitle, BiliTranscriptSummary, BiliVideoInfo,
+  BiliExtractDoneInfo, BiliFolder, BiliSettingsInfo, BiliSubtitle, BiliTranscriptDetail,
+  BiliTranscriptSummary, BiliVideoInfo,
 } from '@/api';
 import PageHeader from '@/components/PageHeader.vue';
+import RichText from '@/components/RichText.vue';
+import BiliAiSummary from '@/components/bili/BiliAiSummary.vue';
+import BiliSummarySettingsDrawer from '@/components/bili/BiliSummarySettingsDrawer.vue';
+import { loadBiliSummarySettings } from '@/views/bili/biliSettings';
 
 /* ── 视频解析 ── */
 
@@ -34,6 +42,8 @@ async function resolveVideo() {
   selectedLan.value = '';
   result.value = '';
   doneInfo.value = null;
+  summaryViewer.value = false;
+  summaryDetail.value = null;
   try {
     const info = await api.bili.resolve(input.value.trim());
     video.value = info;
@@ -84,15 +94,293 @@ const transcriptBusyId = ref('');
 const viewingTranscriptId = ref('');
 const viewingTitle = ref('');
 
+/* ── 文稿文件夹 / 多选 / 拖动分类 ── */
+const folders = ref<BiliFolder[]>([]);
+const activeFolderId = ref<'all' | string | null>('all');
+const kindFilter = ref<'all' | 'transcript' | 'summary'>('all');
+const selectedIds = ref<string[]>([]);
+const moveTarget = ref('');
+const moving = ref(false);
+const draggingIds = ref<string[]>([]);
+const dragOverFolderId = ref<string | null | undefined>(undefined);
+
+/* ── AI 总结结果预览 ── */
+const summaryViewer = ref(false);
+const summaryDetail = ref<BiliTranscriptDetail | null>(null);
+const biliSettingsVisible = ref(false);
+
+function kindOf(item: BiliTranscriptSummary): 'transcript' | 'summary' {
+  return item.kind === 'summary' ? 'summary' : 'transcript';
+}
+
+const currentList = computed(() =>
+  transcriptList.value.filter((item) => {
+    if (kindFilter.value !== 'all' && kindOf(item) !== kindFilter.value) return false;
+    if (activeFolderId.value === 'all') return true;
+    if (activeFolderId.value === null) return !item.folderId;
+    return item.folderId === activeFolderId.value;
+  }),
+);
+
+const folderCounts = computed(() => {
+  const map = new Map<string, number>();
+  let uncategorized = 0;
+  for (const item of transcriptList.value) {
+    if (!item.folderId) {
+      uncategorized++;
+    } else {
+      map.set(item.folderId, (map.get(item.folderId) ?? 0) + 1);
+    }
+  }
+  return { map, uncategorized };
+});
+
+const selectedCount = computed(() => selectedIds.value.length);
+
+const allVisibleSelected = computed(
+  () => currentList.value.length > 0 && currentList.value.every((item) => selectedIds.value.includes(item.id)),
+);
+
+const someVisibleSelected = computed(
+  () => selectedIds.value.length > 0 && !allVisibleSelected.value,
+);
+
+const aiTranscriptId = computed(() => viewingTranscriptId.value || doneInfo.value?.transcriptId || '');
+const aiTranscriptTitle = computed(() => viewingTitle.value || video.value?.title || '');
+
+function isSelected(id: string): boolean {
+  return selectedIds.value.includes(id);
+}
+
+function toggleSelect(id: string, checked: boolean): void {
+  const next = new Set(selectedIds.value);
+  if (checked) next.add(id);
+  else next.delete(id);
+  selectedIds.value = [...next];
+}
+
+function toggleSelectAll(checked: boolean): void {
+  selectedIds.value = checked ? currentList.value.map((item) => item.id) : [];
+}
+
+function folderName(id: string | null | undefined): string {
+  if (!id) return '未分类';
+  return folders.value.find((folder) => folder.id === id)?.name ?? '未分类';
+}
+
 async function loadTranscripts() {
   transcriptsLoading.value = true;
   try {
     const res = await api.bili.transcripts();
     transcriptList.value = res.transcripts ?? [];
+    const ids = new Set(transcriptList.value.map((item) => item.id));
+    selectedIds.value = selectedIds.value.filter((id) => ids.has(id));
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : String(err));
   } finally {
     transcriptsLoading.value = false;
+  }
+}
+
+async function loadFolders() {
+  try {
+    const res = await api.bili.folders();
+    folders.value = res.folders ?? [];
+    if (activeFolderId.value !== 'all' && activeFolderId.value !== null
+        && !folders.value.some((folder) => folder.id === activeFolderId.value)) {
+      activeFolderId.value = 'all';
+    }
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function createFolder() {
+  let name = '';
+  try {
+    const result = await ElMessageBox.prompt('新建一个文件夹，用来分类原文稿和 AI 总结。', '新建文件夹', {
+      confirmButtonText: '创建',
+      cancelButtonText: '取消',
+      inputPlaceholder: '例如：读书笔记、项目调研',
+      inputValidator: (value: string) => {
+        const text = String(value ?? '').trim();
+        if (!text) return '请输入文件夹名称';
+        if (text.length > 40) return '名称不能超过 40 个字';
+        return true;
+      },
+    });
+    name = String(result.value ?? '').trim();
+  } catch {
+    return;
+  }
+  try {
+    const folder = await api.bili.createFolder(name);
+    folders.value.push(folder);
+    activeFolderId.value = folder.id;
+    ElMessage.success('已创建文件夹「' + folder.name + '」');
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function renameFolder(folder: BiliFolder): Promise<void> {
+  let name = folder.name;
+  try {
+    const result = await ElMessageBox.prompt('修改文件夹名称', '重命名文件夹', {
+      inputValue: folder.name,
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+      inputValidator: (value: string) => Boolean(String(value ?? '').trim()) || '请输入名称',
+    });
+    name = String(result.value ?? '').trim();
+  } catch {
+    return;
+  }
+  try {
+    const updated = await api.bili.renameFolder(folder.id, name);
+    folder.name = updated.name;
+    ElMessage.success('已重命名');
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function removeFolder(folder: BiliFolder): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `删除文件夹「${folder.name}」？里面的 ${folderCounts.value.map.get(folder.id) ?? 0} 条文稿会回到「未分类」，不会删除正文。`,
+      '删除文件夹',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    );
+  } catch {
+    return;
+  }
+  try {
+    const res = await api.bili.deleteFolder(folder.id);
+    folders.value = folders.value.filter((item) => item.id !== folder.id);
+    for (const item of transcriptList.value) {
+      if (item.folderId === folder.id) item.folderId = null;
+    }
+    if (activeFolderId.value === folder.id) activeFolderId.value = 'all';
+    ElMessage.success('已删除文件夹，' + res.movedToUncategorized + ' 条文稿回到未分类');
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function moveRecords(ids: string[], folderId: string | null): Promise<void> {
+  const unique = [...new Set(ids)].filter(Boolean);
+  if (!unique.length || moving.value) return;
+  moving.value = true;
+  try {
+    const res = await api.bili.moveTranscripts(unique, folderId);
+    for (const item of transcriptList.value) {
+      if (unique.includes(item.id)) item.folderId = folderId;
+    }
+    selectedIds.value = [];
+    ElMessage.success(`已移动 ${res.moved} 条文稿到「${folderName(folderId)}」`);
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : String(err));
+  } finally {
+    moving.value = false;
+  }
+}
+
+async function applyMoveTarget(): Promise<void> {
+  if (!moveTarget.value || !selectedIds.value.length) return;
+  const target = moveTarget.value === '__none__' ? null : moveTarget.value;
+  moveTarget.value = '';
+  await moveRecords(selectedIds.value, target);
+}
+
+function onDragStart(item: BiliTranscriptSummary, event: DragEvent): void {
+  if (transcriptBusyId.value) return;
+  const ids = selectedIds.value.includes(item.id) ? [...selectedIds.value] : [item.id];
+  if (!selectedIds.value.includes(item.id)) selectedIds.value = [item.id];
+  draggingIds.value = ids;
+  event.dataTransfer?.setData('text/plain', JSON.stringify(ids));
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+}
+
+function draggedIds(event: DragEvent): string[] {
+  const raw = event.dataTransfer?.getData('text/plain');
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed.map(String);
+    } catch {
+      /* 忽略非法拖拽数据 */
+    }
+  }
+  return draggingIds.value;
+}
+
+function onFolderDragOver(folderId: string | null, event: DragEvent): void {
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  dragOverFolderId.value = folderId;
+}
+
+function onFolderDrop(folderId: string | null, event: DragEvent): void {
+  event.preventDefault();
+  const ids = draggedIds(event);
+  dragOverFolderId.value = undefined;
+  draggingIds.value = [];
+  void moveRecords(ids, folderId);
+}
+
+async function openSummary(item: BiliTranscriptSummary): Promise<void> {
+  if (transcriptBusyId.value) return;
+  transcriptBusyId.value = item.id;
+  try {
+    summaryDetail.value = await api.bili.transcript(item.id);
+    summaryViewer.value = true;
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : String(err));
+  } finally {
+    transcriptBusyId.value = '';
+  }
+}
+
+async function onSummarySaved(record: BiliTranscriptDetail): Promise<void> {
+  await Promise.all([loadTranscripts(), loadFolders()]);
+  kindFilter.value = 'summary';
+  activeFolderId.value = 'all';
+  selectedIds.value = [];
+  try {
+    summaryDetail.value = await api.bili.transcript(record.id);
+    summaryViewer.value = true;
+  } catch {
+    /* 保存成功后打不开预览不影响文稿已经落盘 */
+  }
+}
+
+async function refreshLibrary(): Promise<void> {
+  await Promise.all([loadTranscripts(), loadFolders()]);
+}
+
+async function openSummarySource(): Promise<void> {
+  const sourceId = summaryDetail.value?.sourceId;
+  if (!sourceId) return;
+  const item = transcriptList.value.find((row) => row.id === sourceId);
+  if (!item) {
+    ElMessage.warning('来源原文稿可能已经被删除');
+    return;
+  }
+  summaryViewer.value = false;
+  await openTranscript(item);
+}
+
+function downloadSummary(): void {
+  if (!summaryDetail.value) return;
+  saveTextFile(summaryDetail.value.title || 'AI总结', summaryDetail.value.text || '');
+}
+
+function openRecord(item: BiliTranscriptSummary): void {
+  if (kindOf(item) === 'summary') {
+    void openSummary(item);
+  } else {
+    void openTranscript(item);
   }
 }
 
@@ -108,6 +396,7 @@ async function openTranscript(item: BiliTranscriptSummary) {
     };
     viewingTranscriptId.value = detail.id;
     viewingTitle.value = detail.title || item.title || '';
+    summaryViewer.value = false;
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : String(err));
   } finally {
@@ -118,8 +407,8 @@ async function openTranscript(item: BiliTranscriptSummary) {
 async function deleteTranscript(item: BiliTranscriptSummary) {
   try {
     await ElMessageBox.confirm(
-      `删除《${item.title || '未命名视频'}》${item.part ? ' · ' + item.part : ''} 的提取记录？删除后服务端文字稿一起移除。`,
-      '删除提取记录',
+      `删除《${item.title || '未命名文稿'}》${item.part ? ' · ' + item.part : ''}？删除后服务端文稿一起移除。`,
+      '删除文稿',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
     );
   } catch {
@@ -128,13 +417,18 @@ async function deleteTranscript(item: BiliTranscriptSummary) {
   try {
     await api.bili.deleteTranscript(item.id);
     transcriptList.value = transcriptList.value.filter((row) => row.id !== item.id);
+    selectedIds.value = selectedIds.value.filter((id) => id !== item.id);
     if (viewingTranscriptId.value === item.id) {
       viewingTranscriptId.value = '';
       viewingTitle.value = '';
       result.value = '';
       doneInfo.value = null;
     }
-    ElMessage.success('已删除提取记录');
+    if (summaryDetail.value?.id === item.id) {
+      summaryViewer.value = false;
+      summaryDetail.value = null;
+    }
+    ElMessage.success('已删除文稿');
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : String(err));
   }
@@ -339,6 +633,8 @@ function formatDuration(seconds: number): string {
 onMounted(() => {
   void loadSettings();
   void loadTranscripts();
+  void loadFolders();
+  void loadBiliSummarySettings();
 });
 </script>
 
@@ -346,8 +642,12 @@ onMounted(() => {
   <div class="page">
     <PageHeader
       title="B站视频转文字"
-      desc="粘贴B站视频链接，优先提取官方字幕（含 AI 字幕）；没有字幕时自动下载音频用本地语音识别转写。"
-    />
+      desc="粘贴B站视频链接，优先提取官方字幕（含 AI 字幕）；没有字幕时自动下载音频用本地语音识别转写。提取后可用提示词让 AI 总结、多轮追问，结果与原文稿分开保存并支持文件夹分类。"
+    >
+      <template #actions>
+        <el-button :icon="Setting" @click="biliSettingsVisible = true">AI 设置</el-button>
+      </template>
+    </PageHeader>
 
     <div class="bili-grid">
       <!-- 左：链接 + 视频信息 + 字幕源 -->
@@ -488,46 +788,165 @@ onMounted(() => {
       </section>
     </div>
 
-    <!-- 提取记录：每次完整提取自动保存 -->
+    <!-- AI 总结：基于当前文字稿，支持多轮追问，结果单独保存 -->
+    <BiliAiSummary
+      v-if="result && !extracting"
+      :transcript-id="aiTranscriptId"
+      :title="aiTranscriptTitle"
+      @saved="onSummarySaved"
+    />
+
+    <!-- 已保存文稿：原文稿与 AI 总结分类管理 -->
     <section class="card history-card">
       <div class="panel-head history-head">
         <div>
-          <h3>提取记录</h3>
-          <p>每次完整提取自动保存在服务端，可回看、下载 txt 或删除。</p>
+          <h3>已保存文稿</h3>
+          <p>原文稿和 AI 总结分开保存；可新建文件夹、多选移动，也可以把文稿直接拖到文件夹里。</p>
         </div>
         <div class="history-tools">
           <span class="text-muted history-count">{{ transcriptList.length }} 条</span>
-          <el-button text :icon="Refresh" :loading="transcriptsLoading" @click="loadTranscripts">刷新</el-button>
+          <el-button text :icon="Refresh" :loading="transcriptsLoading" @click="refreshLibrary">刷新</el-button>
         </div>
       </div>
 
-      <div v-loading="transcriptsLoading" class="history-list">
-        <div v-if="!transcriptList.length && !transcriptsLoading" class="empty-hint">
-          还没有提取记录。完成一次提取后会自动出现在这里。
-        </div>
-        <div
-          v-for="item in transcriptList"
-          :key="item.id"
-          class="history-row"
-          :class="{ on: viewingTranscriptId === item.id }"
-        >
-          <button type="button" class="history-main" @click="openTranscript(item)">
-            <span class="history-title">{{ item.title || '未命名视频' }}</span>
-            <span class="history-meta">
-              <span>{{ item.source === 'asr' ? '本地转写' : '官方字幕' }}</span>
-              <span v-if="item.part"> · {{ item.part }}</span>
-              <span> · {{ item.chars }} 字</span>
-              <span> · {{ formatTime(item.createdAt) }}</span>
+      <div class="file-manager">
+        <aside class="folder-side">
+          <div class="folder-head">
+            <span>文件夹</span>
+            <el-button text size="small" :icon="FolderAdd" @click="createFolder">新建</el-button>
+          </div>
+
+          <div
+            class="folder-item"
+            :class="{ on: activeFolderId === 'all' }"
+            @click="activeFolderId = 'all'"
+          >
+            <el-icon><Folder /></el-icon>
+            <span class="folder-name">全部文稿</span>
+            <span class="folder-count">{{ transcriptList.length }}</span>
+          </div>
+
+          <div
+            class="folder-item"
+            :class="{ on: activeFolderId === null, 'drop-on': dragOverFolderId === null }"
+            @click="activeFolderId = null"
+            @dragover="onFolderDragOver(null, $event)"
+            @drop="onFolderDrop(null, $event)"
+          >
+            <el-icon><Folder /></el-icon>
+            <span class="folder-name">未分类</span>
+            <span class="folder-count">{{ folderCounts.uncategorized }}</span>
+          </div>
+
+          <div
+            v-for="folder in folders"
+            :key="folder.id"
+            class="folder-item folder-real"
+            :class="{ on: activeFolderId === folder.id, 'drop-on': dragOverFolderId === folder.id }"
+            @click="activeFolderId = folder.id"
+            @dragover="onFolderDragOver(folder.id, $event)"
+            @drop="onFolderDrop(folder.id, $event)"
+          >
+            <el-icon><Folder /></el-icon>
+            <span class="folder-name" :title="folder.name">{{ folder.name }}</span>
+            <span class="folder-count">{{ folderCounts.map.get(folder.id) ?? 0 }}</span>
+            <span class="folder-actions" @click.stop>
+              <el-button text size="small" :icon="Edit" title="重命名" @click.stop="renameFolder(folder)" />
+              <el-button text size="small" :icon="Delete" title="删除文件夹" @click.stop="removeFolder(folder)" />
             </span>
-          </button>
-          <div class="history-actions">
-            <el-button text size="small" :loading="transcriptBusyId === item.id" @click="openTranscript(item)">
-              查看
-            </el-button>
-            <el-button text size="small" :icon="Download" @click="downloadTranscript(item)">下载</el-button>
-            <el-button text size="small" type="danger" :icon="Delete" @click="deleteTranscript(item)">
-              删除
-            </el-button>
+          </div>
+
+          <p class="folder-hint">拖动文稿到文件夹即可分类；删除文件夹只会把文稿退回未分类。</p>
+        </aside>
+
+        <div class="file-main">
+          <div class="file-toolbar">
+            <el-checkbox
+              :model-value="allVisibleSelected"
+              :indeterminate="someVisibleSelected"
+              :disabled="!currentList.length"
+              @change="(value) => toggleSelectAll(Boolean(value))"
+            >
+              全选
+            </el-checkbox>
+            <span v-if="selectedCount" class="selected-count">已选 {{ selectedCount }} 条</span>
+            <el-select
+              v-model="moveTarget"
+              size="small"
+              placeholder="移动到文件夹"
+              class="move-select"
+              :disabled="!selectedCount || moving"
+              @change="applyMoveTarget"
+            >
+              <el-option label="移到未分类" value="__none__" />
+              <el-option v-for="folder in folders" :key="folder.id" :label="folder.name" :value="folder.id" />
+            </el-select>
+
+            <div class="kind-tabs">
+              <button type="button" :class="{ on: kindFilter === 'all' }" @click="kindFilter = 'all'">全部</button>
+              <button type="button" :class="{ on: kindFilter === 'transcript' }" @click="kindFilter = 'transcript'">原文稿</button>
+              <button type="button" :class="{ on: kindFilter === 'summary' }" @click="kindFilter = 'summary'">AI 总结</button>
+            </div>
+          </div>
+
+          <div v-loading="transcriptsLoading || moving" class="history-list">
+            <div v-if="!transcriptList.length && !transcriptsLoading" class="empty-hint">
+              还没有已保存文稿。完成一次提取，或在上面让 AI 总结并保存后，会出现在这里。
+            </div>
+            <div v-else-if="!currentList.length && !transcriptsLoading" class="empty-hint">
+              当前文件夹 / 筛选条件下没有文稿。
+            </div>
+
+            <div
+              v-for="item in currentList"
+              :key="item.id"
+              class="history-row"
+              :class="{
+                on: viewingTranscriptId === item.id || summaryDetail?.id === item.id,
+                selected: isSelected(item.id),
+              }"
+              draggable="true"
+              @click="openRecord(item)"
+              @dragstart="onDragStart(item, $event)"
+              @dragend="dragOverFolderId = undefined; draggingIds = []"
+            >
+              <el-checkbox
+                class="row-check"
+                :model-value="isSelected(item.id)"
+                @click.stop
+                @change="(value) => toggleSelect(item.id, Boolean(value))"
+              />
+              <span class="drag-handle" title="拖动到文件夹分类"><el-icon><Rank /></el-icon></span>
+
+              <div class="history-body">
+                <div class="history-title-row">
+                  <span class="kind-badge" :class="kindOf(item)">{{ kindOf(item) === 'summary' ? 'AI 总结' : '原文稿' }}</span>
+                  <span class="history-title">{{ item.title || '未命名文稿' }}</span>
+                </div>
+                <span class="history-meta">
+                  <template v-if="kindOf(item) === 'summary'">
+                    <span>来源：{{ item.sourceTitle || '原文稿' }}</span>
+                  </template>
+                  <template v-else>
+                    <span>{{ item.source === 'asr' ? '本地转写' : '官方字幕' }}</span>
+                  </template>
+                  <span v-if="item.part"> · {{ item.part }}</span>
+                  <span> · {{ item.chars }} 字</span>
+                  <span> · {{ item.folderId ? folderName(item.folderId) : '未分类' }}</span>
+                  <span> · {{ formatTime(item.createdAt) }}</span>
+                </span>
+              </div>
+
+              <div class="history-actions">
+                <el-button text size="small" :loading="transcriptBusyId === item.id" @click.stop="openRecord(item)">
+                  查看
+                </el-button>
+                <el-button text size="small" :icon="Download" @click.stop="downloadTranscript(item)">下载</el-button>
+                <el-button text size="small" type="danger" :icon="Delete" @click.stop="deleteTranscript(item)">
+                  删除
+                </el-button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -570,6 +989,32 @@ onMounted(() => {
         </div>
       </div>
     </section>
+
+    <!-- B站 AI 总结设置 -->
+    <BiliSummarySettingsDrawer v-model="biliSettingsVisible" />
+
+    <!-- AI 总结预览 -->
+    <el-drawer v-model="summaryViewer" :title="summaryDetail?.title || 'AI 总结'" size="680px">
+      <template v-if="summaryDetail">
+        <div class="summary-meta">
+          <span>来源：{{ summaryDetail.sourceTitle || '原文稿' }}</span>
+          <span v-if="summaryDetail.part"> · {{ summaryDetail.part }}</span>
+          <span> · {{ summaryDetail.chars }} 字</span>
+          <span> · {{ formatTime(summaryDetail.createdAt) }}</span>
+        </div>
+        <div class="summary-content">
+          <RichText :text="summaryDetail.text || ''" />
+        </div>
+      </template>
+      <template #footer>
+        <el-button v-if="summaryDetail?.sourceId" @click="openSummarySource">查看原文稿</el-button>
+        <el-button :icon="Download" @click="downloadSummary">下载 txt</el-button>
+        <el-button type="danger" plain :icon="Delete" @click="summaryDetail && deleteTranscript(summaryDetail)">
+          删除
+        </el-button>
+        <el-button type="primary" @click="summaryViewer = false">关闭</el-button>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
@@ -891,8 +1336,206 @@ onMounted(() => {
 
 .history-actions { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
 
+/* ── 文稿文件夹 / 文件管理器 ── */
+.file-manager {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.folder-side {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-soft);
+}
+
+.folder-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 4px 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.folder-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 7px;
+  border-radius: 7px;
+  color: var(--ink-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.folder-item:hover { background: var(--bg-card); }
+.folder-item.on { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+
+.folder-item.drop-on {
+  outline: 2px dashed var(--brand);
+  outline-offset: -2px;
+  background: var(--brand-soft);
+}
+
+.folder-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-count {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--ink-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.folder-actions {
+  display: none;
+  align-items: center;
+  gap: 0;
+  flex: 0 0 auto;
+}
+
+.folder-real:hover .folder-actions { display: flex; }
+
+.folder-hint {
+  margin: 10px 4px 2px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--ink-4);
+}
+
+.file-main { min-width: 0; }
+
+.file-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 9px;
+}
+
+.selected-count { font-size: 11px; color: var(--ink-3); }
+.move-select { width: 150px; }
+
+.kind-tabs {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: auto;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-soft);
+}
+
+.kind-tabs button {
+  padding: 3px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.kind-tabs button.on {
+  background: var(--bg-card);
+  color: var(--ink-1);
+  font-weight: 600;
+}
+
+.history-row { cursor: pointer; }
+
+.history-row.selected {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.row-check { flex: 0 0 auto; }
+.row-check :deep(.el-checkbox__label) { display: none; }
+
+.drag-handle {
+  flex: 0 0 auto;
+  display: flex;
+  color: var(--ink-4);
+  cursor: grab;
+}
+
+.drag-handle:active { cursor: grabbing; }
+
+.history-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.history-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kind-badge {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 9.5px;
+  line-height: 1.6;
+  color: var(--ink-3);
+  background: var(--bg-soft);
+}
+
+.kind-badge.summary {
+  border-color: transparent;
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.history-title { min-width: 0; }
+
+.summary-meta {
+  margin-bottom: 14px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.summary-content {
+  font-size: 13.5px;
+  line-height: 1.85;
+  color: var(--ink-1);
+  word-break: break-word;
+}
+
+@media (max-width: 1000px) {
+  .file-manager { grid-template-columns: 1fr; }
+  .folder-side { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .folder-head { width: 100%; padding-bottom: 2px; }
+  .folder-item { flex: 0 0 auto; }
+  .folder-actions { display: flex; }
+  .folder-hint { width: 100%; margin: 4px; border-top: none; padding-top: 0; }
+  .kind-tabs { margin-left: 0; }
+}
+
 @media (max-width: 760px) {
-  .history-row { align-items: flex-start; flex-direction: column; }
-  .history-actions { align-self: flex-end; }
+  .history-row { align-items: flex-start; flex-wrap: wrap; }
+  .history-actions { width: 100%; justify-content: flex-end; }
+  .file-toolbar { align-items: flex-start; }
+  .move-select { width: 100%; }
 }
 </style>

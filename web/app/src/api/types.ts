@@ -252,6 +252,8 @@ export interface AiRequestSettings {
   systemPrompt?: string;
   /** 仅写作工具使用：关闭后请求里带 thinking=disabled */
   enableThinking?: boolean;
+  /** 思考深度：none / low / high / max */
+  reasoningEffort?: string;
 }
 
 /** 小说灵感：前端拼好的 system + 多轮消息，后端只负责流式生成 */
@@ -464,7 +466,7 @@ export interface BiliExtractDoneInfo {
   transcriptId?: string;
 }
 
-/** 一次已保存的提取记录（列表项，不含正文） */
+/** 一次已保存的文稿（列表项，不含正文）；原文稿或 AI 总结 */
 export interface BiliTranscriptSummary {
   id: string;
   title: string;
@@ -478,11 +480,36 @@ export interface BiliTranscriptSummary {
   source: string;
   chars: number;
   createdAt: number;
+  /** transcript=原文稿，summary=AI 总结；老数据缺省按原文稿处理 */
+  kind?: 'transcript' | 'summary';
+  /** AI 总结对应的原文稿 id */
+  sourceId?: string;
+  sourceTitle?: string;
+  /** 文件夹 id；null / 缺省 = 未分类 */
+  folderId?: string | null;
+  /** AI 总结的多轮提问记录 */
+  promptHistory?: Array<{ role: string; content: string }>;
+}
+
+/** 文稿文件夹 */
+export interface BiliFolder {
+  id: string;
+  name: string;
+  createdAt: number;
 }
 
 /** 提取记录详情（含完整文字稿） */
 export interface BiliTranscriptDetail extends BiliTranscriptSummary {
   text: string;
+}
+
+/** 保存 AI 总结的请求 */
+export interface BiliSummarySavePayload {
+  sourceId: string;
+  title?: string;
+  content: string;
+  folderId?: string | null;
+  promptHistory?: Array<{ role: string; content: string }>;
 }
 
 /** 模块标识 → 中文名（与 schema.js 的 module 字段对应） */
@@ -493,6 +520,7 @@ export const MODULE_LABELS: Record<string, string> = {
   character_chat: '角色扮演',
   trpg: '跑团模拟器',
   novel_game: '小说游戏',
+  bili: 'B站转文字',
 };
 
 /** 把毫秒时间戳格式化成可读文本；兼容 ISO 字符串 */
@@ -643,11 +671,17 @@ export interface RagSettings {
   windowChars: number;
   overlapChars: number;
   concurrency: number;
+  model: string;
+  temperature: number;
+  reasoningEffort: string;
   defaults: {
     manualExtract: boolean;
     windowChars: number;
     overlapChars: number;
     concurrency: number;
+    model: string;
+    temperature: number;
+    reasoningEffort: string;
   };
 }
 
@@ -657,6 +691,9 @@ export interface RagSettingsPayload {
   windowChars?: number;
   overlapChars?: number;
   concurrency?: number;
+  model?: string;
+  temperature?: number;
+  reasoningEffort?: string;
 }
 
 export interface RagImportResult {

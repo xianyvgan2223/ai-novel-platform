@@ -2,6 +2,7 @@
 // 对话控制器 — 负责消息发送、流式接收、上下文裁剪、会话持久化、消息入库
 // 基于 ChangeNotifier + Riverpod 暴露全局状态
 
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -55,6 +56,15 @@ class ChatController extends ChangeNotifier {
   String _streamingThinking = '';
   List<Map<String, dynamic>>? _streamingSearchResults; // 流式搜索结果
   CancelToken? _cancelToken; // 用于中断当前输出
+
+  /// 流式分片的通知节流。
+  ///
+  /// DeepSeek 的 SSE 通常按 token / 小段返回，一个回答可能有几十到上百次
+  /// notify；每次都重建气泡并重新解析 Markdown 会直接打满一帧预算。这里把
+  /// 纯流式文本更新合并到约 15fps，状态切换（开始 / 结束 / 错误 / 搜索）
+  /// 仍由 [_notifyNow] 立即刷新。
+  Timer? _streamNotifyTimer;
+  static const Duration _streamNotifyInterval = Duration(milliseconds: 66);
 
   // ── Tool Calling 跟踪（联网搜索 AI 决策） ──
   final Map<int, Map<String, dynamic>> _pendingToolCalls =
@@ -280,7 +290,7 @@ class ChatController extends ChangeNotifier {
     _phaseOneMessages = null; // 新一轮：清掉上一轮的请求快照
     _phaseOneTools = null;
     _isLoading = true;
-    notifyListeners();
+    _notifyNow();
 
     // ①b 消息入库（当前会话已持久化时才单独入库，新会话等 _persistSession 批量写）
     if (_currentSession?.id != null) {
@@ -318,7 +328,7 @@ class ChatController extends ChangeNotifier {
         _messages[_messages.length - 1] = saved;
       }
       _isLoading = false;
-      notifyListeners();
+      _notifyNow();
       await _persistSession();
       return;
     }
@@ -362,7 +372,7 @@ class ChatController extends ChangeNotifier {
           _messages[_messages.length - 1] = saved;
         }
         _isLoading = false;
-        notifyListeners();
+        _notifyNow();
         await _persistSession();
         return;
       }
@@ -501,7 +511,7 @@ class ChatController extends ChangeNotifier {
     if (toCompact.isEmpty) return;
 
     _isCompacting = true;
-    notifyListeners();
+    _notifyNow();
     try {
       final summaryMessages = <Map<String, dynamic>>[
         {
@@ -545,7 +555,7 @@ class ChatController extends ChangeNotifier {
       // 压缩失败按原样发送，不阻断对话
     } finally {
       _isCompacting = false;
-      notifyListeners();
+      _notifyNow();
     }
   }
 
@@ -615,7 +625,7 @@ class ChatController extends ChangeNotifier {
           : _budgetFor(setting).window;
       changed = true;
     }
-    if (changed) notifyListeners();
+    if (changed) _notifyNow();
   }
 
   void _handleStreamChunk(Map<String, dynamic> chunk, UserSetting setting) {
@@ -683,7 +693,9 @@ class ChatController extends ChangeNotifier {
     final finishReason = choices[0]['finish_reason'] as String?;
     if (finishReason != null) _lastFinishReason = finishReason;
 
-    notifyListeners();
+    // SSE 通常按 token/小段返回；直接 notify 会让气泡和 Markdown 每 token
+    // 重建一次。这里合并到约 15fps，收尾 / 错误 / 搜索切换时再立即 flush。
+    _scheduleStreamNotify();
   }
 
   void _handleStreamDone() async {
@@ -762,7 +774,7 @@ class ChatController extends ChangeNotifier {
     // 让界面在搜索开始时就切到「预回答 + 搜索中」，而不是等结果返回时
     // 整个气泡突然消失再出现（那一下就是用户看到的闪烁）。
     _streamingText = '';
-    notifyListeners();
+    _notifyNow();
     try {
       // 每路查询的条数：AI 指定的 top_k 优先，上限是用户设置的最大条数
       final perQuery = aiTopK > 0
@@ -807,7 +819,7 @@ class ChatController extends ChangeNotifier {
       _phase1Thinking = '';
       _streamingSearchResults = null;
       _isLoading = false;
-      notifyListeners();
+      _notifyNow();
       await _persistSession();
       return;
     }
@@ -848,7 +860,7 @@ class ChatController extends ChangeNotifier {
     // 里），只清空正文缓冲；_phase1Thinking 置空，避免最终消息重复拼接。
     _streamingText = '';
     _phase1Thinking = '';
-    notifyListeners();
+    _notifyNow();
 
     // 保留与第一阶段完全相同的 tools，否则提示词前缀不一致、缓存全部失效。
     //
@@ -1104,7 +1116,7 @@ class ChatController extends ChangeNotifier {
     _phase1Text = '';
     _phase1Thinking = '';
     _isLoading = false;
-    notifyListeners();
+    _notifyNow();
     await _persistSession();
   }
 
@@ -1128,7 +1140,7 @@ class ChatController extends ChangeNotifier {
     _phase1Thinking = '';
     _streamingSearchResults = null;
     _isLoading = false;
-    notifyListeners();
+    _notifyNow();
     await _persistSession();
   }
 
@@ -1160,7 +1172,7 @@ class ChatController extends ChangeNotifier {
       title: '新对话',
       createTime: DateTime.now().toIso8601String(),
     );
-    notifyListeners();
+    _notifyNow();
   }
 
   /// 加载已有会话：从数据库读取历史消息
@@ -1183,7 +1195,7 @@ class ChatController extends ChangeNotifier {
     _phase1Thinking = '';
     _streamingSearchResults = null;
     _isLoading = false;
-    notifyListeners();
+    _notifyNow();
 
     // 从数据库加载该会话的历史消息
     try {
@@ -1206,7 +1218,7 @@ class ChatController extends ChangeNotifier {
         ? _contextWindow
         : _budgetFor(setting).window;
     _estimatedTokens = _estimateContext(setting);
-    notifyListeners();
+    _notifyNow();
   }
 
   /// 持久化当前会话元数据（插入或更新），并写入待入库消息
@@ -1260,7 +1272,7 @@ class ChatController extends ChangeNotifier {
       await ChatSessionService.updateSession(updated);
       _currentSession = updated;
     }
-    notifyListeners();
+    _notifyNow();
   }
 
   /// 只更新会话元数据（检查点与 usage），不动消息表；压缩后立即调用。
@@ -1311,7 +1323,7 @@ class ChatController extends ChangeNotifier {
       await ChatMessageService.deleteMessagesByIds(dbIds);
     }
 
-    notifyListeners();
+    _notifyNow();
   }
 
   // ============================================================
@@ -1322,13 +1334,38 @@ class ChatController extends ChangeNotifier {
   void updateSessionSystemPrompt(String prompt) {
     if (_currentSession != null) {
       _currentSession = _currentSession!.copyWith(systemPrompt: prompt);
-      notifyListeners();
+      _notifyNow();
     }
   }
 
   /// 清空配置缓存（设置页保存后调用，下次对话重新查库）
   void clearSettingCache() {
     _settingCache = null;
+  }
+
+  /// 立即通知 UI，并取消还没触发的流式合并通知。
+  ///
+  /// 开始/结束、搜索切换、错误等状态变化必须立刻可见，不能等节流 Timer。
+  void _notifyNow() {
+    _streamNotifyTimer?.cancel();
+    _streamNotifyTimer = null;
+    super.notifyListeners();
+  }
+
+  /// 流式正文的合并通知：最多约 15fps。
+  void _scheduleStreamNotify() {
+    if (_streamNotifyTimer != null) return;
+    _streamNotifyTimer = Timer(_streamNotifyInterval, () {
+      _streamNotifyTimer = null;
+      super.notifyListeners();
+    });
+  }
+
+  @override
+  void dispose() {
+    _streamNotifyTimer?.cancel();
+    _streamNotifyTimer = null;
+    super.dispose();
   }
 }
 

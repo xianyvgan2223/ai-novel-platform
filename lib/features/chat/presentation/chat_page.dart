@@ -17,7 +17,7 @@ import 'session_setting_page.dart';
 import 'markdown_cleaner.dart';
 import '../../novel_writing/novel_writing_page.dart';
 import 'widgets/message_bubble.dart';
-import 'widgets/chat_markdown.dart';
+import 'widgets/streaming_markdown.dart';
 import '../../game/game_hub_page.dart';
 
 /// ChatController Riverpod Provider 定义见 chat_controller.dart（全局单例）
@@ -1057,7 +1057,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
               ),
             )
           : Padding(
-              padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 1),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -1073,7 +1073,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                         background: neutralBackground,
                       ),
                       if (showCacheHit) ...[
-                        const SizedBox(width: 6),
+                        const SizedBox(width: 4),
                         _usagePill(
                           context,
                           key: const ValueKey('chat_usage_cache'),
@@ -1085,14 +1085,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                         ),
                       ],
                       if (usage.compacting) ...[
-                        const SizedBox(width: 6),
+                        const SizedBox(width: 4),
                         _usagePill(
                           context,
                           leading: SizedBox(
-                            width: 10,
-                            height: 10,
+                            width: 8,
+                            height: 8,
                             child: CircularProgressIndicator(
-                              strokeWidth: 1.6,
+                              strokeWidth: 1.4,
                               color: p.textTertiary,
                             ),
                           ),
@@ -1102,7 +1102,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                           background: neutralBackground,
                         ),
                       ] else if (usage.compacted > 0) ...[
-                        const SizedBox(width: 6),
+                        const SizedBox(width: 4),
                         _usagePill(
                           context,
                           icon: Icons.compress,
@@ -1112,34 +1112,39 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                           background: neutralBackground,
                         ),
                       ],
-                      const Spacer(),
-                      if (usage.tokens > 0)
-                        Flexible(
-                          child: Text(
-                            '${_formatTokenCount(usage.tokens)} / ${_formatTokenCount(window)}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 9.5,
-                              color: p.textTertiary,
-                              height: 1.2,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
+                      const SizedBox(width: 4),
+                      // 占用剩余宽度并把 token 数字靠右对齐；最右侧始终留给
+                      // 收起 / 展开按钮，避免它跟着数值后面浮动。
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: usage.tokens > 0
+                              ? Text(
+                                  '${_formatTokenCount(usage.tokens)} / ${_formatTokenCount(window)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 8.5,
+                                    color: p.textTertiary,
+                                    height: 1.0,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
                         ),
-                      const SizedBox(width: 2),
+                      ),
                       _usageBarToggle(collapsed: false),
                     ],
                   ),
-                  const SizedBox(height: 5),
+                  const SizedBox(height: 1),
                   // 细进度条：只表达占用比例，同样保持中性色
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(2),
+                    borderRadius: BorderRadius.circular(1),
                     child: LinearProgressIndicator(
                       value: percent / 100,
-                      minHeight: 3,
+                      minHeight: 2,
                       backgroundColor: p.border,
                       color: p.textTertiary,
                     ),
@@ -1159,14 +1164,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       child: InkResponse(
         key: const ValueKey('chat_usage_toggle'),
         onTap: () => setState(() => _usageBarCollapsed = !_usageBarCollapsed),
-        radius: 14,
+        radius: 10,
         child: Padding(
-          padding: const EdgeInsets.all(2),
+          padding: EdgeInsets.zero,
           child: Icon(
             collapsed
                 ? Icons.keyboard_arrow_up_rounded
                 : Icons.keyboard_arrow_down_rounded,
-            size: 18,
+            size: 14,
             color: p.textTertiary,
           ),
         ),
@@ -1187,11 +1192,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   }) {
     return Container(
       key: key,
-      height: 22,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+      height: 14,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: BorderRadius.circular(7),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1199,21 +1204,21 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           if (leading != null)
             leading
           else if (icon != null)
-            Icon(icon, size: 12, color: foreground),
-          if (leading != null || icon != null) const SizedBox(width: 4),
+            Icon(icon, size: 9, color: foreground),
+          if (leading != null || icon != null) const SizedBox(width: 2),
           Text(
             label,
-            style: TextStyle(fontSize: 10, color: foreground, height: 1.1),
+            style: TextStyle(fontSize: 9, color: foreground, height: 1.0),
           ),
           if (value.isNotEmpty) ...[
-            const SizedBox(width: 3),
+            const SizedBox(width: 2),
             Text(
               value,
               style: TextStyle(
-                fontSize: 11,
+                fontSize: 10,
                 fontWeight: FontWeight.w600,
                 color: foreground,
-                height: 1.1,
+                height: 1.0,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
@@ -1236,21 +1241,16 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 }
 
 /// ─── 流式实时气泡（打字机效果） ───
-
-class _StreamingBubble extends ConsumerWidget {
+///
+/// 外壳不订阅 ChatController：气泡容器、布局只构建一次。思考区 / 正文 / 加载
+/// 状态各自用 select 订阅自己的字段，避免一个分片把整颗气泡树重建。
+class _StreamingBubble extends StatelessWidget {
   const _StreamingBubble();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final p = context.palette;
-    final chat = ref.watch(chatProvider);
-
-    final hasPhase1 = chat.phase1Text.isNotEmpty;
-    final phase1Visible = hasPhase1 && chat.streamingText.isEmpty;
-    final phase2Visible = chat.streamingText.isNotEmpty;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
+  Widget build(BuildContext context) {
+    return const Padding(
+      padding: EdgeInsets.only(bottom: 12),
       child: Align(
         alignment: Alignment.centerLeft,
         // 助手输出占满列表可用宽度（列表左右各有 12dp 内边距）。
@@ -1259,116 +1259,134 @@ class _StreamingBubble extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // 流式思考内容
-              if (chat.streamingThinking.isNotEmpty)
-                _buildStreamingThinking(chat.streamingThinking, p),
-              // Phase 1 正文（搜索期间保持显示）
-              if (phase1Visible)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: p.bubbleAssistant,
-                    borderRadius: const BorderRadius.only(
-                      topLeft: Radius.circular(12),
-                      topRight: Radius.circular(12),
-                      bottomRight: Radius.circular(12),
-                    ),
-                  ),
-                  child: ChatMarkdown(chat.phase1Text),
-                ),
-              // Phase 2 正文（流式展示，含 Phase 1 前缀）
-              if (phase2Visible) ...[
-                if (chat.streamingThinking.isNotEmpty)
-                  const SizedBox(height: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: p.bubbleAssistant,
-                    borderRadius: const BorderRadius.only(
-                      topLeft: Radius.circular(12),
-                      topRight: Radius.circular(12),
-                      bottomRight: Radius.circular(12),
-                    ),
-                  ),
-                  child: ChatMarkdown(
-                    hasPhase1
-                        ? '${chat.phase1Text}\n\n${chat.streamingText}'
-                        : chat.streamingText,
-                  ),
-                ),
-              ],
-              // 加载指示器
-              if (chat.streamingText.isEmpty &&
-                  chat.streamingThinking.isEmpty &&
-                  !hasPhase1)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Padding(
-                    padding: EdgeInsets.all(12),
-                    child: SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: p.accent,
-                      ),
-                    ),
-                  ),
-                ),
-              // Phase 1 加载中（搜索进行中）
-              if (phase1Visible)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Padding(
-                    padding: EdgeInsets.only(top: 8),
-                    child: SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: p.accent,
-                      ),
-                    ),
-                  ),
-                ),
+              _StreamingThinking(),
+              _StreamingAnswer(),
+              _StreamingStatus(),
             ],
           ),
         ),
       ),
     );
   }
+}
 
-  Widget _buildStreamingThinking(String thinking, AppPalette p) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      decoration: BoxDecoration(
-        color: p.surfaceMuted,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: p.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.psychology, size: 14, color: p.textTertiary),
-              const SizedBox(width: 4),
-              Text(
-                '思考中...',
-                style: TextStyle(fontSize: 11, color: p.textTertiary),
+/// 流式思考内容：只订阅 streamingThinking。
+///
+/// 生成期间保持**展开状态**：全宽 + 完整思考正文，用普通 Text（不可选择），
+/// 避免 SelectableText 的选择布局开销。回答结束后 MessageBubble 默认折叠为
+/// 1/3 宽的小胶囊，点击展开后再用 Markdown / SelectableText。
+class _StreamingThinking extends ConsumerWidget {
+  const _StreamingThinking();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final thinking = ref.watch(chatProvider.select((c) => c.streamingThinking));
+    if (thinking.isEmpty) return const SizedBox.shrink();
+
+    final p = context.palette;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color: p.surfaceMuted,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: p.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.psychology, size: 14, color: p.textTertiary),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    '思考中...',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: p.textTertiary),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              stripMarkdownForChat(thinking),
+              style: TextStyle(
+                fontSize: 11,
+                height: 1.5,
+                color: p.textSecondary,
               ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          ChatMarkdown(thinking, fontSize: 11, textColor: p.textSecondary),
-        ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 流式正文：只订阅 phase1Text / streamingText，交给块级增量渲染。
+///
+/// 稳定块只解析一次；未完成的尾部用普通 Text；最终消息仍全量 Markdown。
+class _StreamingAnswer extends ConsumerWidget {
+  const _StreamingAnswer();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (phase1, text) = ref.watch(
+      chatProvider.select((c) => (c.phase1Text, c.streamingText)),
+    );
+    if (phase1.isEmpty && text.isEmpty) return const SizedBox.shrink();
+
+    final p = context.palette;
+    final body = phase1.isEmpty ? text : '$phase1\n\n$text';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: p.bubbleAssistant,
+        borderRadius: const BorderRadius.only(
+          topLeft: Radius.circular(12),
+          topRight: Radius.circular(12),
+          bottomRight: Radius.circular(12),
+        ),
+      ),
+      child: StreamingMarkdown(body),
+    );
+  }
+}
+
+/// 加载 / 搜索中的状态行：只订阅几个布尔值，正文分片不会让它重建。
+class _StreamingStatus extends ConsumerWidget {
+  const _StreamingStatus();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final flags = ref.watch(
+      chatProvider.select(
+        (c) => (
+          phase1: c.phase1Text.isNotEmpty,
+          text: c.streamingText.isNotEmpty,
+          thinking: c.streamingThinking.isNotEmpty,
+        ),
+      ),
+    );
+    final showInitial = !flags.phase1 && !flags.text && !flags.thinking;
+    final showSearch = flags.phase1 && !flags.text;
+    if (!showInitial && !showSearch) return const SizedBox.shrink();
+
+    final p = context.palette;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Padding(
+        padding: EdgeInsets.all(showInitial ? 12 : 8),
+        child: SizedBox(
+          width: 20,
+          height: 20,
+          child: CircularProgressIndicator(strokeWidth: 2, color: p.accent),
+        ),
       ),
     );
   }

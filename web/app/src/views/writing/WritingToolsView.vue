@@ -1,4 +1,5 @@
 <script setup lang="ts">
+defineOptions({ name: 'WritingToolsView' });
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { CopyDocument, MagicStick, Promotion, Refresh, Setting, VideoPause } from '@element-plus/icons-vue';

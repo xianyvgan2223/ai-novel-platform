@@ -1,4 +1,5 @@
 <script setup lang="ts">
+defineOptions({ name: 'OutlineEditView' });
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import {

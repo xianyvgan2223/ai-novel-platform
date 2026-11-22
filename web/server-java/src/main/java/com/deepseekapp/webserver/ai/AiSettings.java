@@ -4,26 +4,35 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.api.ResponseFormat;
 
 import java.util.Map;
+import java.util.Set;
 
 /**
- * 单次模型调用的设置（模型 / 温度 / 最大 tokens / 追加系统提示 / JSON 模式），
+ * 单次模型调用的设置（模型 / 温度 / 最大 tokens / 追加系统提示 / JSON 模式 / 思考深度），
  * 来自网页「AI 设置」，与手机端 outline_settings / chapter_settings 对齐。
  */
 public record AiSettings(String model, Double temperature, Integer maxTokens, String systemPrompt,
-                         boolean jsonMode) {
+                         boolean jsonMode, String reasoningEffort) {
+
+    private static final Set<String> REASONING_EFFORTS = Set.of("none", "low", "high", "max");
 
     /** 兼容原调用方：默认普通文本模式。 */
     public AiSettings(String model, Double temperature, Integer maxTokens, String systemPrompt) {
-        this(model, temperature, maxTokens, systemPrompt, false);
+        this(model, temperature, maxTokens, systemPrompt, false, null);
+    }
+
+    /** 兼容原调用方：默认普通文本模式。 */
+    public AiSettings(String model, Double temperature, Integer maxTokens, String systemPrompt,
+                      boolean jsonMode) {
+        this(model, temperature, maxTokens, systemPrompt, jsonMode, null);
     }
 
     /** 一键生成大纲等结构化输出使用的 JSON 模式实例。 */
     public static AiSettings jsonOnly(AiSettings source) {
         if (source == null) {
-            return new AiSettings("", null, null, null, true);
+            return new AiSettings("", null, null, null, true, null);
         }
         return new AiSettings(source.model(), source.temperature(), source.maxTokens(),
-                source.systemPrompt(), true);
+                source.systemPrompt(), true, source.reasoningEffort());
     }
 
     public static AiSettings from(Map<String, Object> body) {
@@ -35,14 +44,24 @@ public record AiSettings(String model, Double temperature, Integer maxTokens, St
         Double temperature = dbl(map.get("temperature"));
         Integer maxTokens = integer(map.get("maxTokens"));
         String systemPrompt = str(map.get("systemPrompt"));
-        if (model.isEmpty() && temperature == null && maxTokens == null && systemPrompt.isEmpty()) {
+        String reasoning = normalizeEffort(firstNonBlank(
+                str(map.get("reasoningEffort")), str(map.get("reasoning_effort"))));
+        Object thinkingRaw = map.get("enableThinking") == null
+                ? map.get("enable_thinking") : map.get("enableThinking");
+        boolean thinking = thinkingRaw == null || bool(thinkingRaw);
+        if (!thinking) {
+            reasoning = "none";
+        }
+        if (model.isEmpty() && temperature == null && maxTokens == null && systemPrompt.isEmpty()
+                && reasoning == null) {
             return null;
         }
-        return new AiSettings(model, temperature, maxTokens, systemPrompt, false);
+        return new AiSettings(model, temperature, maxTokens, systemPrompt, false, reasoning);
     }
 
     public boolean hasOptions() {
-        return !model.isEmpty() || temperature != null || maxTokens != null || jsonMode;
+        return !model.isEmpty() || temperature != null || maxTokens != null || jsonMode
+                || reasoningEffort != null;
     }
 
     public OpenAiChatOptions options() {
@@ -55,6 +74,9 @@ public record AiSettings(String model, Double temperature, Integer maxTokens, St
         }
         if (maxTokens != null) {
             builder.maxTokens(Math.min(Math.max(maxTokens, 256), 32768));
+        }
+        if (reasoningEffort != null) {
+            builder.reasoningEffort(reasoningEffort);
         }
         if (jsonMode) {
             // 官方 Chat Completions：response_format={"type":"json_object"}。
@@ -74,8 +96,28 @@ public record AiSettings(String model, Double temperature, Integer maxTokens, St
         return base + "\n\n" + systemPrompt;
     }
 
+    public static String normalizeEffort(String raw) {
+        String value = raw == null ? "" : raw.trim().toLowerCase();
+        return REASONING_EFFORTS.contains(value) ? value : null;
+    }
+
     private static String apiModel(String raw) {
         return "deepseek-pro".equals(raw) ? "deepseek-v4-pro" : raw;
+    }
+
+    private static String firstNonBlank(String first, String second) {
+        return first == null || first.isBlank() ? second : first;
+    }
+
+    private static boolean bool(Object value) {
+        if (value instanceof Boolean b) {
+            return b;
+        }
+        if (value instanceof Number n) {
+            return n.intValue() != 0;
+        }
+        String text = String.valueOf(value).trim();
+        return "1".equals(text) || "true".equalsIgnoreCase(text);
     }
 
     private static String str(Object value) {

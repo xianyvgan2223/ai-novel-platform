@@ -1,4 +1,5 @@
 <script setup lang="ts">
+defineOptions({ name: 'RagView' });
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import {
@@ -10,6 +11,7 @@ import type {
   RagStatus, RagWindowDetail, RagWindowStatus, RagWindowSummary,
 } from '@/api';
 import PageHeader from '@/components/PageHeader.vue';
+import { MODEL_OPTIONS, REASONING_OPTIONS } from '@/views/writing/novelSettings';
 
 const status = ref<RagStatus | null>(null);
 const statusLoading = ref(false);
@@ -83,7 +85,13 @@ interface RagSplitForm {
 }
 
 const DEFAULT_SPLIT: RagSplitForm = { windowChars: 12000, overlapChars: 1500, concurrency: 4 };
-const DEFAULT_SETTINGS = { manualExtract: true, ...DEFAULT_SPLIT };
+const DEFAULT_SETTINGS = {
+  manualExtract: true,
+  ...DEFAULT_SPLIT,
+  model: 'deepseek-flash',
+  temperature: 0.25,
+  reasoningEffort: 'high',
+};
 
 const settings = ref<RagSettings | null>(null);
 const settingsVisible = ref(false);
@@ -129,6 +137,9 @@ function applySettingsToForm(source: RagSettings | null) {
         windowChars: source.windowChars,
         overlapChars: source.overlapChars,
         concurrency: source.concurrency,
+        model: source.model || DEFAULT_SETTINGS.model,
+        temperature: Number.isFinite(source.temperature) ? source.temperature : DEFAULT_SETTINGS.temperature,
+        reasoningEffort: source.reasoningEffort || DEFAULT_SETTINGS.reasoningEffort,
       }
     : { ...DEFAULT_SETTINGS };
 }
@@ -160,6 +171,9 @@ async function saveSettings() {
       windowChars: settingsForm.value.windowChars,
       overlapChars: settingsForm.value.overlapChars,
       concurrency: settingsForm.value.concurrency,
+      model: settingsForm.value.model,
+      temperature: settingsForm.value.temperature,
+      reasoningEffort: settingsForm.value.reasoningEffort,
     };
     const res = await api.rag.saveSettings(payload);
     settings.value = res;
@@ -288,6 +302,8 @@ const references = ref<RagScene[]>([]);
 const scenes = ref<RagScene[]>([]);
 const scenesLoading = ref(false);
 const sceneQuery = ref('');
+const sceneDetailVisible = ref(false);
+const sceneDetail = ref<RagScene | null>(null);
 const page = ref(1);
 const pageSize = ref(9);
 const total = ref(0);
@@ -366,6 +382,35 @@ function backToBooks() {
   scenes.value = [];
   total.value = 0;
   void loadStatus();
+}
+
+/** 查看情节完整内容：卡片只显示 4 行概要，原文摘录在详情里完整展开。 */
+function openScene(scene: RagScene): void {
+  sceneDetail.value = scene;
+  sceneDetailVisible.value = true;
+}
+
+async function copySceneDetail(): Promise<void> {
+  const scene = sceneDetail.value;
+  if (!scene) return;
+  const text = [
+    scene.title,
+    '',
+    '情节概要：',
+    scene.plot,
+    '',
+    '原文摘录：',
+    scene.excerpt || '（无）',
+    '',
+    '标签：' + (scene.tags.join('、') || '—'),
+    '人物：' + (scene.characters.join('、') || '—'),
+  ].join('\n');
+  try {
+    await navigator.clipboard.writeText(text);
+    ElMessage.success('已复制情节完整内容');
+  } catch {
+    ElMessage.warning('浏览器没有允许复制，请手动选中文本');
+  }
 }
 
 /* ── 任务轮询 / 最近任务 ── */
@@ -1119,7 +1164,12 @@ onUnmounted(() => {
         </div>
 
         <div v-loading="scenesLoading" class="scene-grid">
-          <article v-for="scene in scenes" :key="scene.id" class="scene-card">
+          <article
+            v-for="scene in scenes"
+            :key="scene.id"
+            class="scene-card scene-card-clickable"
+            @click="openScene(scene)"
+          >
             <div class="scene-top">
               <span class="scene-type">{{ scene.sceneType || '情节' }}</span>
               <span class="scene-book inline">{{ scene.book }}</span>
@@ -1127,13 +1177,14 @@ onUnmounted(() => {
             <h4>{{ scene.title }}</h4>
             <p>{{ scene.plot }}</p>
             <div class="scene-tags">
-              <button v-for="tag in scene.tags.slice(0, 4)" :key="tag" type="button" class="tag-chip" @click="useTag(tag)">
+              <button v-for="tag in scene.tags.slice(0, 4)" :key="tag" type="button" class="tag-chip" @click.stop="useTag(tag)">
                 {{ tag }}
               </button>
             </div>
             <div class="scene-foot">
               <span>{{ formatTime(scene.createdAt) }}</span>
               <span>{{ scene.characters.join('、') || '—' }}</span>
+              <button type="button" class="scene-open" @click.stop="openScene(scene)">查看完整 ›</button>
             </div>
           </article>
         </div>
@@ -1157,9 +1208,78 @@ onUnmounted(() => {
       </template>
     </section>
 
+    <!-- 情节完整内容 -->
+    <el-drawer v-model="sceneDetailVisible" :title="sceneDetail?.title || '情节详情'" size="640px">
+      <template v-if="sceneDetail">
+        <div class="scene-detail-meta">
+          <span class="scene-type">{{ sceneDetail.sceneType || '情节' }}</span>
+          <span>《{{ sceneDetail.book }}》</span>
+          <span>{{ formatTime(sceneDetail.createdAt) }}</span>
+        </div>
+
+        <section class="scene-detail-section">
+          <h4>情节概要</h4>
+          <p class="scene-detail-plot">{{ sceneDetail.plot }}</p>
+        </section>
+
+        <section class="scene-detail-section">
+          <h4>原文摘录</h4>
+          <blockquote v-if="sceneDetail.excerpt" class="scene-detail-excerpt">{{ sceneDetail.excerpt }}</blockquote>
+          <div v-else class="empty-hint">这条素材没有保存原文摘录。</div>
+        </section>
+
+        <section v-if="sceneDetail.tags.length" class="scene-detail-section">
+          <h4>标签</h4>
+          <div class="scene-tags">
+            <button
+              v-for="tag in sceneDetail.tags"
+              :key="tag"
+              type="button"
+              class="tag-chip"
+              @click="sceneDetailVisible = false; useTag(tag)"
+            >
+              {{ tag }}
+            </button>
+          </div>
+        </section>
+
+        <section class="scene-detail-section">
+          <h4>素材信息</h4>
+          <div class="scene-detail-grid">
+            <div><span>人物</span><strong>{{ sceneDetail.characters.join('、') || '—' }}</strong></div>
+            <div><span>情绪</span><strong>{{ sceneDetail.emotion || '—' }}</strong></div>
+            <div class="wide"><span>可复用结构</span><strong>{{ sceneDetail.reusable || '—' }}</strong></div>
+          </div>
+        </section>
+      </template>
+      <template #footer>
+        <el-button :icon="CopyDocument" @click="copySceneDetail">复制完整内容</el-button>
+        <el-button type="primary" @click="sceneDetailVisible = false">关闭</el-button>
+      </template>
+    </el-drawer>
+
     <!-- 提炼设置 -->
-    <el-dialog v-model="settingsVisible" title="提炼设置" width="520px" :close-on-click-modal="false">
+    <el-dialog v-model="settingsVisible" title="AI 提炼设置" width="520px" :close-on-click-modal="false">
       <el-form label-position="top" class="settings-form">
+        <el-form-item label="模型">
+          <el-select v-model="settingsForm.model" filterable allow-create class="full">
+            <el-option v-for="item in MODEL_OPTIONS" :key="item.id" :label="item.label" :value="item.id" />
+          </el-select>
+          <div class="field-hint">用于章节识别、情节提炼与仿写；deepseek-pro 推理更强。</div>
+        </el-form-item>
+
+        <el-form-item :label="`温度：${Number(settingsForm.temperature).toFixed(2)}`">
+          <el-slider v-model="settingsForm.temperature" :min="0" :max="1.5" :step="0.05" />
+          <div class="field-hint">越低越稳定贴合原文；提炼建议 0.2~0.4。</div>
+        </el-form-item>
+
+        <el-form-item label="思考深度">
+          <el-select v-model="settingsForm.reasoningEffort" class="full">
+            <el-option v-for="item in REASONING_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+          <div class="field-hint">none 不思考、low 浅、high 标准、max 最深；越深越慢。</div>
+        </el-form-item>
+
         <el-form-item label="分块完成后手动开始提炼">
           <el-switch v-model="settingsForm.manualExtract" />
           <div class="field-hint">
@@ -1589,7 +1709,97 @@ onUnmounted(() => {
   color: var(--ink-2);
 }
 .scene-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 12px; }
-.scene-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); font-size: 10.5px; color: var(--ink-3); }
+.scene-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); font-size: 10.5px; color: var(--ink-3); }
+
+.scene-card-clickable { cursor: pointer; }
+.scene-card-clickable:hover { border-color: var(--line-strong); background: var(--bg-soft); }
+
+.scene-open {
+  flex: 0 0 auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 10.5px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.scene-open:hover { color: var(--ink-1); }
+
+.scene-detail-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-bottom: 16px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.scene-detail-section { margin-bottom: 18px; }
+
+.scene-detail-section h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  color: var(--ink-3);
+}
+
+.scene-detail-plot {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.9;
+  color: var(--ink-1);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.scene-detail-excerpt {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg-soft);
+  font-size: 12.5px;
+  line-height: 1.85;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.scene-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.scene-detail-grid > div {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-card);
+}
+
+.scene-detail-grid > div.wide { grid-column: 1 / -1; }
+
+.scene-detail-grid span {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 10.5px;
+  color: var(--ink-4);
+}
+
+.scene-detail-grid strong {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.7;
+  color: var(--ink-1);
+  word-break: break-word;
+}
 
 .library-search { width: 260px; }
 .library-foot { display: flex; justify-content: flex-end; margin-top: 16px; }

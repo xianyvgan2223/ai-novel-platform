@@ -4,7 +4,7 @@ import { ElMessage } from 'element-plus';
 import { MagicStick } from '@element-plus/icons-vue';
 import {
   DEFAULT_BATTLE_PROMPT, DEFAULT_CHAPTER_PROMPT, DEFAULT_OUTLINE_PROMPT, DEFAULT_TOOLS_PROMPT, MODEL_OPTIONS,
-  battleSettings, chapterSettings, outlineSettings, saveBattleSettings, saveChapterSettings, saveOutlineSettings, saveToolsSettings,
+  REASONING_OPTIONS, battleSettings, chapterSettings, outlineSettings, saveBattleSettings, saveChapterSettings, saveOutlineSettings, saveToolsSettings,
   toolsSettings,
 } from './novelSettings';
 
@@ -93,12 +93,17 @@ function resetPrompt() {
           <el-input-number v-model="settings.maxTokens" :min="512" :max="32768" :step="512" class="full" controls-position="right" />
         </el-form-item>
 
-        <template v-if="!isBattle">
-          <el-form-item label="深度思考">
-            <el-switch v-model="settings.enableThinking" />
-            <span class="field-hint inline">部分模型支持，关闭后输出更直接</span>
-          </el-form-item>
-        </template>
+        <el-form-item label="深度思考">
+          <el-switch v-model="settings.enableThinking" />
+          <span class="field-hint inline">部分模型支持，关闭后输出更直接、耗时更短</span>
+        </el-form-item>
+
+        <el-form-item label="思考深度">
+          <el-select v-model="settings.reasoningEffort" class="full" :disabled="!settings.enableThinking">
+            <el-option v-for="item in REASONING_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+          <div class="field-hint">越深越慢，复杂大纲 / 战斗推演建议 high 或 max。</div>
+        </el-form-item>
 
         <template v-if="isOutline">
           <el-form-item label="大纲系统提示词">

@@ -19,17 +19,18 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * B站提取记录：每次完整提取完成后的文字稿按条保存到
- * {@code <data-dir>/bili/transcripts/}，支持列表 / 详情 / 删除。
+ * B站提取记录 / AI 总结 / 文件夹存储。
  *
- * <p>正文单独放在 {@code <id>.json}，轻量索引放在 {@code index.json}，
- * 列表不必把每条几万字的正文都读进内存。写入用临时文件替换，避免写一半损坏。</p>
+ * <p>正文单独放在 {@code <data-dir>/bili/transcripts/<id>.json}，轻量索引放在
+ * {@code index.json}，列表不必把每条几万字的正文都读进内存。文件夹元数据放在
+ * {@code <data-dir>/bili/folders.json}，不参与记录扫描。写入用临时文件替换，
+ * 避免写一半损坏。</p>
  */
 @Service
 public class BiliTranscriptStore {
 
-    /** 最多保留多少条记录（超出后删最旧的正文文件） */
-    private static final int MAX_RECORDS = 200;
+    /** 最多保留多少条记录（原文稿 + AI 总结；超出后删最旧的正文文件） */
+    private static final int MAX_RECORDS = 300;
 
     private final AppProperties props;
     private final Object lock = new Object();
@@ -39,10 +40,10 @@ public class BiliTranscriptStore {
     }
 
     /**
-     * 保存一条提取记录。
+     * 保存一条记录（原文稿或 AI 总结）。
      *
-     * @param meta 视频信息（title / owner / bvid / aid / cid / page / part / duration / source / chars）
-     * @param text 完整文字稿
+     * @param meta 元信息；kind 缺省为 transcript，folderId 缺省为 null（未分类）
+     * @param text 完整正文
      * @return 记录元信息（不含正文）
      */
     public Map<String, Object> save(Map<String, Object> meta, String text) throws IOException {
@@ -55,6 +56,11 @@ public class BiliTranscriptStore {
             }
             String body = text == null ? "" : text;
             record.put("id", id);
+            String kind = string(record.get("kind"));
+            record.put("kind", kind.isBlank() ? "transcript" : kind);
+            if (!record.containsKey("folderId")) {
+                record.put("folderId", null);
+            }
             record.put("chars", body.length());
             record.put("text", body);
             record.put("createdAt", System.currentTimeMillis());
@@ -80,7 +86,11 @@ public class BiliTranscriptStore {
     /** 记录列表（新→旧），不含正文 */
     public List<Map<String, Object>> list() {
         synchronized (lock) {
-            return readIndex();
+            List<Map<String, Object>> out = new ArrayList<>();
+            for (Map<String, Object> item : readIndex()) {
+                out.add(normalizeMeta(item));
+            }
+            return out;
         }
     }
 
@@ -88,15 +98,16 @@ public class BiliTranscriptStore {
     public Map<String, Object> get(String id) {
         String safe = safeId(id);
         if (!Files.isRegularFile(file(safe))) {
-            throw new ApiException(404, "这条提取记录不存在或已被删除");
+            throw new ApiException(404, "这条文稿不存在或已被删除");
         }
         try {
-            return Json.MAPPER.readValue(
+            Map<String, Object> record = Json.MAPPER.readValue(
                     Files.readString(file(safe), StandardCharsets.UTF_8),
                     new TypeReference<Map<String, Object>>() {
                     });
+            return normalizeMeta(record);
         } catch (Exception e) {
-            throw new ApiException(500, "读取提取记录失败：" + e.getMessage());
+            throw new ApiException(500, "读取文稿失败：" + e.getMessage());
         }
     }
 
@@ -115,8 +126,140 @@ public class BiliTranscriptStore {
             } catch (ApiException e) {
                 throw e;
             } catch (Exception e) {
-                throw new ApiException(500, "删除提取记录失败：" + e.getMessage());
+                throw new ApiException(500, "删除文稿失败：" + e.getMessage());
             }
+        }
+    }
+
+    /* ── 文件夹 ── */
+
+    public List<Map<String, Object>> folders() {
+        synchronized (lock) {
+            return readFolders();
+        }
+    }
+
+    public Map<String, Object> createFolder(String name) {
+        synchronized (lock) {
+            String clean = folderName(name);
+            List<Map<String, Object>> list = readFolders();
+            boolean exists = list.stream().anyMatch((item) ->
+                    clean.equalsIgnoreCase(string(item.get("name"))));
+            if (exists) {
+                throw new ApiException(400, "同名文件夹已存在");
+            }
+            Map<String, Object> folder = new LinkedHashMap<>();
+            folder.put("id", "f" + Long.toHexString(System.currentTimeMillis()) + "-"
+                    + UUID.randomUUID().toString().substring(0, 6));
+            folder.put("name", clean);
+            folder.put("createdAt", System.currentTimeMillis());
+            list.add(folder);
+            try {
+                writeFolders(list);
+            } catch (IOException e) {
+                throw new ApiException(500, "创建文件夹失败：" + e.getMessage());
+            }
+            return folder;
+        }
+    }
+
+    public Map<String, Object> renameFolder(String id, String name) {
+        synchronized (lock) {
+            String safe = safeFolderId(id);
+            String clean = folderName(name);
+            List<Map<String, Object>> list = readFolders();
+            Map<String, Object> target = list.stream()
+                    .filter((item) -> safe.equals(String.valueOf(item.get("id"))))
+                    .findFirst()
+                    .orElseThrow(() -> new ApiException(404, "文件夹不存在"));
+            boolean duplicate = list.stream().anyMatch((item) ->
+                    !safe.equals(String.valueOf(item.get("id")))
+                            && clean.equalsIgnoreCase(string(item.get("name"))));
+            if (duplicate) {
+                throw new ApiException(400, "同名文件夹已存在");
+            }
+            target.put("name", clean);
+            try {
+                writeFolders(list);
+            } catch (IOException e) {
+                throw new ApiException(500, "重命名文件夹失败：" + e.getMessage());
+            }
+            return target;
+        }
+    }
+
+    /** 删除文件夹；里面的文稿回到未分类，不删除正文。返回移出的条数。 */
+    public int deleteFolder(String id) {
+        synchronized (lock) {
+            String safe = safeFolderId(id);
+            List<Map<String, Object>> folders = readFolders();
+            boolean removed = folders.removeIf((item) -> safe.equals(String.valueOf(item.get("id"))));
+            if (!removed) {
+                return 0;
+            }
+            try {
+                writeFolders(folders);
+            } catch (IOException e) {
+                throw new ApiException(500, "删除文件夹失败：" + e.getMessage());
+            }
+            List<String> ids = new ArrayList<>();
+            for (Map<String, Object> item : readIndex()) {
+                if (safe.equals(string(item.get("folderId")))) {
+                    ids.add(string(item.get("id")));
+                }
+            }
+            return move(ids, null);
+        }
+    }
+
+    /** 批量移动文稿到文件夹；folderId 为空表示移到「未分类」。返回实际移动条数。 */
+    public int move(List<String> ids, String folderId) {
+        synchronized (lock) {
+            String target = folderId == null || folderId.isBlank() ? null : safeFolderId(folderId);
+            if (target != null) {
+                boolean exists = readFolders().stream()
+                        .anyMatch((item) -> target.equals(String.valueOf(item.get("id"))));
+                if (!exists) {
+                    throw new ApiException(404, "文件夹不存在");
+                }
+            }
+            List<Map<String, Object>> index = readIndex();
+            Map<String, Map<String, Object>> byId = new LinkedHashMap<>();
+            for (Map<String, Object> item : index) {
+                byId.put(string(item.get("id")), item);
+            }
+            int moved = 0;
+            for (String raw : ids == null ? List.<String>of() : ids) {
+                String id = safeId(raw);
+                if (!Files.isRegularFile(file(id))) {
+                    continue;
+                }
+                try {
+                    Map<String, Object> record = Json.MAPPER.readValue(
+                            Files.readString(file(id), StandardCharsets.UTF_8),
+                            new TypeReference<Map<String, Object>>() {
+                            });
+                    record.put("folderId", target);
+                    writeAtomic(file(id), Json.write(record));
+                    Map<String, Object> meta = metadata(record);
+                    Map<String, Object> indexed = byId.get(id);
+                    if (indexed != null) {
+                        indexed.put("folderId", target);
+                        indexed.put("kind", meta.get("kind"));
+                    }
+                    moved++;
+                } catch (Exception e) {
+                    throw new ApiException(500, "移动文稿失败：" + e.getMessage());
+                }
+            }
+            if (moved > 0) {
+                try {
+                    writeIndex(index);
+                } catch (IOException e) {
+                    throw new ApiException(500, "写入文稿索引失败：" + e.getMessage());
+                }
+            }
+            return moved;
         }
     }
 
@@ -124,6 +267,10 @@ public class BiliTranscriptStore {
 
     private Path root() {
         return props.dataDirPath().resolve("bili").resolve("transcripts");
+    }
+
+    private Path foldersFile() {
+        return props.dataDirPath().resolve("bili").resolve("folders.json");
     }
 
     private Path file(String id) {
@@ -153,6 +300,34 @@ public class BiliTranscriptStore {
 
     private void writeIndex(List<Map<String, Object>> index) throws IOException {
         writeAtomic(indexFile(), Json.write(index));
+    }
+
+    private List<Map<String, Object>> readFolders() {
+        Path path = foldersFile();
+        if (!Files.isRegularFile(path)) {
+            return new ArrayList<>();
+        }
+        try {
+            List<Map<String, Object>> list = Json.MAPPER.readValue(
+                    Files.readString(path, StandardCharsets.UTF_8),
+                    new TypeReference<List<Map<String, Object>>>() {
+                    });
+            List<Map<String, Object>> out = new ArrayList<>();
+            if (list != null) {
+                for (Map<String, Object> item : list) {
+                    out.add(new LinkedHashMap<>(item));
+                }
+            }
+            return out;
+        } catch (Exception e) {
+            return new ArrayList<>();
+        }
+    }
+
+    private void writeFolders(List<Map<String, Object>> folders) throws IOException {
+        Path target = foldersFile();
+        Files.createDirectories(target.getParent());
+        writeAtomic(target, Json.write(folders));
     }
 
     /** 没有索引（或索引损坏）时扫描正文文件重建元信息 */
@@ -187,10 +362,23 @@ public class BiliTranscriptStore {
     private Map<String, Object> metadata(Map<String, Object> record) {
         Map<String, Object> meta = new LinkedHashMap<>(record);
         meta.remove("text");
+        return normalizeMeta(meta);
+    }
+
+    private Map<String, Object> normalizeMeta(Map<String, Object> raw) {
+        Map<String, Object> meta = new LinkedHashMap<>(raw);
+        String kind = string(meta.get("kind"));
+        meta.put("kind", kind.isBlank() ? "transcript" : kind);
+        if (!meta.containsKey("folderId")) {
+            meta.put("folderId", null);
+        }
         return meta;
     }
 
     private void writeAtomic(Path target, String content) throws IOException {
+        if (target.getParent() != null && !Files.isDirectory(target.getParent())) {
+            Files.createDirectories(target.getParent());
+        }
         Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
         Files.writeString(tmp, content, StandardCharsets.UTF_8);
         try {
@@ -201,6 +389,17 @@ public class BiliTranscriptStore {
         }
     }
 
+    private static String folderName(String name) {
+        String value = name == null ? "" : name.trim();
+        if (value.isEmpty()) {
+            throw new ApiException(400, "请输入文件夹名称");
+        }
+        if (value.length() > 40) {
+            throw new ApiException(400, "文件夹名称不能超过 40 个字");
+        }
+        return value;
+    }
+
     private static String newId() {
         return Long.toHexString(System.currentTimeMillis()) + "-"
                 + UUID.randomUUID().toString().substring(0, 8);
@@ -209,9 +408,21 @@ public class BiliTranscriptStore {
     private static String safeId(String id) {
         String value = id == null ? "" : id.trim();
         if (!value.matches("[A-Za-z0-9_-]{1,80}")) {
-            throw new ApiException(400, "提取记录 id 不合法");
+            throw new ApiException(400, "文稿 id 不合法");
         }
         return value;
+    }
+
+    private static String safeFolderId(String id) {
+        String value = id == null ? "" : id.trim();
+        if (!value.matches("[A-Za-z0-9_-]{1,80}")) {
+            throw new ApiException(400, "文件夹 id 不合法");
+        }
+        return value;
+    }
+
+    private static String string(Object value) {
+        return value == null ? "" : String.valueOf(value).trim();
     }
 
     private static long longOf(Object value) {

@@ -381,6 +381,12 @@
               "type": "INTEGER",
               "notNull": true,
               "default": "1"
+            },
+            {
+              "name": "reasoning_effort",
+              "type": "TEXT",
+              "notNull": true,
+              "default": "'high'"
             }
           ],
           "searchColumns": [
@@ -427,6 +433,12 @@
               "type": "INTEGER",
               "notNull": true,
               "default": "1"
+            },
+            {
+              "name": "reasoning_effort",
+              "type": "TEXT",
+              "notNull": true,
+              "default": "'high'"
             }
           ],
           "searchColumns": [
@@ -473,6 +485,12 @@
               "type": "INTEGER",
               "notNull": true,
               "default": "1"
+            },
+            {
+              "name": "reasoning_effort",
+              "type": "TEXT",
+              "notNull": true,
+              "default": "'high'"
             },
             {
               "name": "pause_after_skeleton",
@@ -1562,6 +1580,58 @@
               "type": "INTEGER",
               "notNull": true,
               "default": "3"
+            }
+          ],
+          "searchColumns": [
+            "model",
+            "system_prompt"
+          ]
+        },
+        "bili_summary_settings": {
+          "label": "B站 AI 总结设置",
+          "module": "bili",
+          "singleton": true,
+          "columns": [
+            {
+              "name": "id",
+              "type": "INTEGER",
+              "pk": true
+            },
+            {
+              "name": "temperature",
+              "type": "REAL",
+              "notNull": true,
+              "default": "0.3"
+            },
+            {
+              "name": "max_tokens",
+              "type": "INTEGER",
+              "notNull": true,
+              "default": "4096"
+            },
+            {
+              "name": "model",
+              "type": "TEXT",
+              "notNull": true,
+              "default": "'deepseek-flash'"
+            },
+            {
+              "name": "system_prompt",
+              "type": "TEXT",
+              "notNull": true,
+              "default": "''"
+            },
+            {
+              "name": "enable_thinking",
+              "type": "INTEGER",
+              "notNull": true,
+              "default": "1"
+            },
+            {
+              "name": "reasoning_effort",
+              "type": "TEXT",
+              "notNull": true,
+              "default": "'high'"
             }
           ],
           "searchColumns": [
