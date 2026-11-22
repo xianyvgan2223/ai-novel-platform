@@ -13,10 +13,7 @@ import '../../outline_listening/service/tts_engine.dart';
 class InspirationTtsController extends ChangeNotifier {
   InspirationTtsController({HybridTtsEngine? engine})
     : _engine = engine ?? HybridTtsEngine() {
-    _engine.setCallbacks(
-      onDone: _handleDone,
-      onError: _handleError,
-    );
+    _engine.setCallbacks(onDone: _handleDone, onError: _handleError);
   }
 
   final HybridTtsEngine _engine;
@@ -57,9 +54,7 @@ class InspirationTtsController extends ChangeNotifier {
 
     error = '';
     _rate = rate.clamp(0.75, 4.0);
-    _chunks = engineId.startsWith(HybridTtsEngine.deepSeekPrefix)
-        ? [clean]
-        : _splitText(clean, maxChars: 100);
+    _chunks = _splitText(clean, maxChars: 100);
     _chunkIndex = 0;
     speaking = true;
     speakingBranchId = branchId;
@@ -74,9 +69,7 @@ class InspirationTtsController extends ChangeNotifier {
     );
     if (run != _runId) return;
     if (!started) {
-      _fail(
-        _engine.errorMessage.isNotEmpty ? _engine.errorMessage : '朗读没能开始',
-      );
+      _fail(_engine.errorMessage.isNotEmpty ? _engine.errorMessage : '朗读没能开始');
       return;
     }
     _expectingDone = true;
@@ -130,12 +123,7 @@ class InspirationTtsController extends ChangeNotifier {
       await stop();
       return;
     }
-    await speak(
-      branchId: branchId,
-      text: text,
-      engineId: engineId,
-      rate: rate,
-    );
+    await speak(branchId: branchId, text: text, engineId: engineId, rate: rate);
   }
 
   List<String> _splitText(String text, {required int maxChars}) {

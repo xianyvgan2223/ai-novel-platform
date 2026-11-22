@@ -1,0 +1,372 @@
+import 'package:dio/dio.dart';
+
+import '../../chapter_writing/service/chapter_write_service.dart';
+import '../../shared/domain/chapter_setting.dart';
+import '../../shared/domain/outline_record.dart';
+import '../../shared/outline_event_parser.dart';
+import '../../shared/outline_event_syntax.dart';
+import '../model/outline_restructure_models.dart';
+
+/// 「事件重构」的提示词、请求与结果解析。
+///
+/// 一段对话里选区、前后大事件和小说设定都不变，所以它们全部放在 system
+/// prompt 的前部；多轮对话只在末尾追加用户的新要求。这样同一轮对话的请求
+/// 前缀稳定，能命中 DeepSeek 的上下文缓存，也避免每轮把相同内容重复放到
+/// 历史末尾。
+class OutlineRestructureService {
+  static const int maxHistory = 12;
+  static const int maxEvents = 80;
+  static const int _maxContextSummaryChars = 600;
+
+  final ChapterWriteService _chapterService;
+
+  OutlineRestructureService({ChapterWriteService? chapterService})
+    : _chapterService = chapterService ?? ChapterWriteService();
+
+  Future<({String apiKey, ChapterSetting chapterSetting})> loadSettings() =>
+      _chapterService.loadSettings();
+
+  Future<void> streamChat({
+    required String apiKey,
+    required Map<String, dynamic> apiParams,
+    required List<Map<String, dynamic>> messages,
+    CancelToken? cancelToken,
+    required void Function(Map<String, dynamic> chunk) onChunk,
+    required void Function() onDone,
+    required void Function(String error) onError,
+  }) => _chapterService.streamWrite(
+    apiKey: apiKey,
+    apiParams: apiParams,
+    messages: messages,
+    cancelToken: cancelToken,
+    onChunk: onChunk,
+    onDone: onDone,
+    onError: onError,
+  );
+
+  Future<String> chatOnce({
+    required String apiKey,
+    required Map<String, dynamic> apiParams,
+    required List<Map<String, dynamic>> messages,
+  }) => _chapterService.chatOnce(
+    apiKey: apiKey,
+    apiParams: apiParams,
+    messages: messages,
+  );
+
+  /// 组装请求：稳定 system（规则 + 设定 + 选区上下文）+ 历史 + 本轮要求。
+  List<Map<String, dynamic>> buildMessages({
+    required OutlineRecord outline,
+    required OutlineRestructureScope scope,
+    required List<OutlineRestructureMessage> history,
+    required String userInput,
+    String phase = 'all',
+  }) {
+    final recent = history.length > maxHistory
+        ? history.sublist(history.length - maxHistory)
+        : history;
+    return <Map<String, dynamic>>[
+      {
+        'role': 'system',
+        'content': buildSystemPrompt(
+          outline: outline,
+          scope: scope,
+          phase: phase,
+        ),
+      },
+      for (final m in recent)
+        if (!m.streaming && !m.error && _historyText(m).trim().isNotEmpty)
+          {'role': m.isUser ? 'user' : 'assistant', 'content': _historyText(m)},
+      {'role': 'user', 'content': userInput.trim()},
+    ];
+  }
+
+  String _historyText(OutlineRestructureMessage message) {
+    if (!message.isUser && message.hasResult) {
+      return message.result!.toDsl();
+    }
+    return message.apiContent.trim().isNotEmpty
+        ? message.apiContent
+        : message.content;
+  }
+
+  String buildSystemPrompt({
+    required OutlineRecord outline,
+    required OutlineRestructureScope scope,
+    String phase = 'all',
+  }) {
+    final buf = StringBuffer()
+      ..writeln(
+        '你是小说大纲「事件重构」助手。你的任务不是润色单条事件，而是把用户选中的一段大纲重新设计成前后连贯、因果成立、节奏合理的一组事件。',
+      )
+      ..writeln()
+      ..writeln('【硬性边界】')
+      ..writeln('- 只重构【重构范围】内的事件；范围之前、之后的大事件只读，不得改写、删除或在输出里复述。')
+      ..writeln('- 输出必须是一个完整的新版本，不是修改说明、不是 diff、不是建议。')
+      ..writeln('- 不输出寒暄、解释、Markdown 代码块或标题编号；标题里不要写「大事件N / 小事件N」。')
+      ..writeln('- 与前后大事件保持时间、人物、伏笔、地点和因果一致；不要凭空引入未出现的重要设定。')
+      ..writeln()
+      ..writeln('【生成顺序】');
+    if (phase == 'majors') {
+      buf
+        ..writeln('- 本次是大事件检查点：只生成大事件，不输出任何小事件。')
+        ..writeln('- 先完整设计范围内的大事件标题与概述；事件数量按重构需要决定，不要求与原来相同。')
+        ..writeln('- 小事件会在用户确认大事件后单独生成。');
+    } else if (phase == 'minors') {
+      buf
+        ..writeln('- 大事件已经由用户确认，必须逐字保留用户给出的大事件标题与概要，不得改写、增删或调整顺序。')
+        ..writeln('- 本次只在此基础上补写每个大事件名下的小事件；小事件数量按用户要求决定。')
+        ..writeln('- 输出仍按「大事件 -> 它名下的小事件」的完整顺序，方便程序校验。');
+    } else if (scope.hasMajor) {
+      buf
+        ..writeln('- 先想清楚范围内所有大事件的标题与概述，再写每个大事件名下的小事件。')
+        ..writeln('- 输出顺序必须是：大事件 -> 它名下的小事件 -> 下一个大事件；小事件绝不能出现在任何大事件之前。')
+        ..writeln('- 必须至少输出一个大事件；每个大事件都要有标题和概要，小事件归属前一个大事件。')
+        ..writeln('- 大事件 / 小事件的数量都可以按重构需要调整，不要求与现有数量相同；用户明确要求数量时从其要求。');
+      if (!scope.hasMinor) {
+        buf.writeln('- 本次范围**只选了大事件**，不要补写任何小事件；原有小事件会原样保留。');
+      }
+    } else {
+      buf
+        ..writeln('- 本次范围只有小事件，不得输出大事件，也不得改写【所属大事件】。')
+        ..writeln('- 这些小事件必须全部归到【所属大事件】名下；按时间顺序输出，保持该大事件的既有走向。')
+        ..writeln('- **小事件数量按用户要求决定，不要求与现有数量相同**；用户要几个就输出几个，不能只输出一个。');
+    }
+    buf
+      ..writeln()
+      ..writeln('【输出格式】逐行严格按下面的 DSL，不要加任何其它符号：');
+    if (phase == 'majors' ||
+        phase == 'minors' ||
+        (phase != 'minors' && scope.hasMajor)) {
+      buf
+        ..writeln('@@MAJOR')
+        ..writeln('T: 大事件标题')
+        ..writeln('S: 大事件概要第一行')
+        ..writeln('S: 大事件概要第二行（没有第二行就省略）');
+    }
+    if (phase == 'minors' || (phase != 'majors' && scope.hasMinor)) {
+      buf
+        ..writeln('@@MINOR')
+        ..writeln('T: 小事件标题')
+        ..writeln('S: 小事件概要第一行');
+    }
+    buf
+      ..writeln('@@END')
+      ..writeln('- 每个事件至少一行 T: 和一行 S:；概要可以多行，每行都以 S: 开头。')
+      ..writeln('- **不限制字数或篇幅**：按剧情需要把标题与概要写完整，不要为了凑长度或省长度而压缩；也不要在提示词里输出字数统计。')
+      ..writeln('- 只输出【重构范围】对应的事件，不要输出范围外事件。')
+      ..writeln()
+      ..writeln('【小说设定】')
+      ..writeln('书名：${_orNone(outline.title)}')
+      ..writeln('类型：${_orNone(outline.genre)}')
+      ..writeln('主题：${_orNone(outline.theme)}')
+      ..writeln('主角：${_orNone(outline.protagonist)}')
+      ..writeln('世界观：${_orNone(outline.worldview)}')
+      ..writeln()
+      ..writeln(
+        '【重构范围】${scope.rangeLabel}，共 ${scope.selectedCount} 个事件（大事件 ${scope.selectedEvents.where((e) => e.isMajor).length} / 小事件 ${scope.selectedEvents.where((e) => !e.isMajor).length}）',
+      );
+
+    if (scope.parentMajor != null) {
+      buf
+        ..writeln()
+        ..writeln('【所属大事件】（只读，不得改写）')
+        ..writeln(_formatEvent(scope.parentMajor!));
+    }
+
+    buf
+      ..writeln()
+      ..writeln('【范围之前的大事件】（按时间先后，只读，用于承接）');
+    if (scope.beforeMajors.isEmpty) {
+      buf.writeln('（无）');
+    } else {
+      for (final e in scope.beforeMajors) {
+        buf.writeln(_formatEvent(e));
+      }
+    }
+
+    buf
+      ..writeln()
+      ..writeln('【范围之后的大事件】（按时间先后，只读，用于收束和衔接）');
+    if (scope.afterMajors.isEmpty) {
+      buf.writeln('（无）');
+    } else {
+      for (final e in scope.afterMajors) {
+        buf.writeln(_formatEvent(e));
+      }
+    }
+
+    buf
+      ..writeln()
+      ..writeln('【范围内现有事件】（供理解要改什么，可在重构后替换）');
+    for (var i = 0; i < scope.selectedEvents.length; i++) {
+      buf.writeln('${i + 1}. ${_formatEvent(scope.selectedEvents[i])}');
+    }
+    return buf.toString();
+  }
+
+  String _formatEvent(OutlineRestructureEvent e) {
+    final summary = e.summary.trim();
+    final clipped = summary.length > _maxContextSummaryChars
+        ? '${summary.substring(0, _maxContextSummaryChars)}……'
+        : summary;
+    return '${e.typeLabel}《${e.title.trim()}》：${clipped.isEmpty ? "（无概要）" : clipped}';
+  }
+
+  String _orNone(String value) => value.trim().isEmpty ? '（未填写）' : value.trim();
+
+  /// 把模型输出解析成结构化事件。返回结果或可展示的错误原因。
+  ({OutlineRestructureResult? result, String error}) parseResult(
+    String raw, {
+    required bool expectsMajor,
+    bool allowMinor = true,
+  }) {
+    final cleaned = _stripCodeFence(raw).trim();
+    if (cleaned.isEmpty) return (result: null, error: '模型没有返回内容');
+
+    var parsed = _parseDsl(cleaned);
+    if (parsed.result == null) {
+      // 模型偶尔会沿用大纲正文的规范标题。兜底按共享解析器再读一次；
+      // 仍要求类型 / 顺序满足本次范围，宁可报错也不把格式错的文本载入大纲。
+      final chapters = parseOutlineEvents(cleaned, outlineId: 0);
+      final looksLikeOutline =
+          chapters.length > 1 ||
+          (chapters.length == 1 && chapters.first.eventTitle != '正文');
+      if (looksLikeOutline) {
+        parsed = (
+          result: OutlineRestructureResult([
+            for (final c in chapters) OutlineRestructureEvent.fromChapter(c),
+          ]),
+          error: '',
+        );
+      }
+    }
+
+    final result = parsed.result;
+    if (result == null) return parsed;
+    final validation = _validate(
+      result,
+      expectsMajor: expectsMajor,
+      allowMinor: allowMinor,
+    );
+    if (validation.isNotEmpty) return (result: null, error: validation);
+    return (result: result, error: '');
+  }
+
+  ({OutlineRestructureResult? result, String error}) _parseDsl(String text) {
+    final events = <OutlineRestructureEvent>[];
+    var inBlock = false;
+    var isMajor = false;
+    var title = '';
+    final summaryLines = <String>[];
+
+    void flush() {
+      if (!inBlock) return;
+      final t = stripNestedEventPrefix(title.trim()).trim();
+      final s = summaryLines
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .join('\n')
+          .trim();
+      if (t.isNotEmpty) {
+        events.add(
+          OutlineRestructureEvent(isMajor: isMajor, title: t, summary: s),
+        );
+      }
+      inBlock = false;
+      title = '';
+      summaryLines.clear();
+    }
+
+    for (final rawLine in text.split('\n')) {
+      final line = rawLine.trim();
+      if (line.isEmpty) continue;
+      if (line.startsWith('```')) continue;
+      if (line == '@@END') {
+        flush();
+        break;
+      }
+      if (line == '@@MAJOR' || line == '@@MINOR') {
+        flush();
+        inBlock = true;
+        isMajor = line == '@@MAJOR';
+        continue;
+      }
+      if (!inBlock) continue;
+      if (line.startsWith('T:') ||
+          line.startsWith('T：') ||
+          line.startsWith('标题:') ||
+          line.startsWith('标题：')) {
+        title = line.substring(line.indexOf(RegExp(r'[:：]')) + 1).trim();
+        continue;
+      }
+      if (line.startsWith('S:') ||
+          line.startsWith('S：') ||
+          line.startsWith('概要:') ||
+          line.startsWith('概要：')) {
+        summaryLines.add(
+          line.substring(line.indexOf(RegExp(r'[:：]')) + 1).trim(),
+        );
+        continue;
+      }
+      // 容错：模型没写 S: 时，把块内其它行当作概要追加
+      summaryLines.add(line);
+    }
+    flush();
+
+    if (events.isEmpty) {
+      return (result: null, error: '模型输出里没有可识别的事件');
+    }
+    return (result: OutlineRestructureResult(events), error: '');
+  }
+
+  String _validate(
+    OutlineRestructureResult result, {
+    required bool expectsMajor,
+    required bool allowMinor,
+  }) {
+    if (result.events.length > maxEvents) {
+      return '生成的事件过多（${result.events.length} 个），请缩小范围或分几次重构';
+    }
+    if (!allowMinor && result.hasMinor) {
+      return '本次范围只选了大事件，模型却补写了小事件';
+    }
+    var seenMajor = false;
+    for (var i = 0; i < result.events.length; i++) {
+      final e = result.events[i];
+      if (e.title.trim().isEmpty) return '第 ${i + 1} 个事件缺少标题';
+      if (e.summary.trim().isEmpty) return '第 ${i + 1} 个事件「${e.title}」缺少概要';
+      if (e.isMajor) {
+        seenMajor = true;
+        if (!expectsMajor) {
+          return '本次只重构小事件，模型却输出了大事件「${e.title}」';
+        }
+      } else {
+        if (expectsMajor && !seenMajor) {
+          return '小事件「${e.title}」出现在任何大事件之前，无法载入大纲';
+        }
+      }
+    }
+    if (expectsMajor && !seenMajor) {
+      return '本次范围包含大事件，但模型没有输出任何大事件';
+    }
+    if (!expectsMajor && result.hasMajor) {
+      return '本次范围只有小事件，模型输出里不应出现大事件';
+    }
+    return '';
+  }
+
+  String _stripCodeFence(String raw) {
+    final lines = raw.replaceAll('\r\n', '\n').split('\n');
+    final kept = <String>[];
+    var inFence = false;
+    for (final line in lines) {
+      if (line.trim().startsWith('```')) {
+        inFence = !inFence;
+        continue;
+      }
+      if (!inFence) kept.add(line);
+    }
+    return kept.join('\n');
+  }
+}

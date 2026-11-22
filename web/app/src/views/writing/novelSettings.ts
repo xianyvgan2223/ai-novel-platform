@@ -72,7 +72,7 @@ export const outlineSettings = reactive<OutlineAiSettings>({
   id: null,
   model: 'deepseek-flash',
   temperature: 0.8,
-  maxTokens: 4096,
+  maxTokens: 32768,
   systemPrompt: DEFAULT_OUTLINE_PROMPT,
   enableThinking: true,
   reasoningEffort: 'high',
@@ -85,7 +85,7 @@ export const chapterSettings = reactive<ChapterAiSettings>({
   id: null,
   model: 'deepseek-flash',
   temperature: 0.8,
-  maxTokens: 4096,
+  maxTokens: 32768,
   chapterSystemPrompt: DEFAULT_CHAPTER_PROMPT,
   enableThinking: true,
   reasoningEffort: 'high',
@@ -98,7 +98,7 @@ export const battleSettings = reactive<BattleAiSettings>({
   id: null,
   model: 'deepseek-flash',
   temperature: 0.8,
-  maxTokens: 4096,
+  maxTokens: 32768,
   systemPrompt: DEFAULT_BATTLE_PROMPT,
   enableThinking: true,
   reasoningEffort: 'high',
@@ -108,7 +108,7 @@ export const toolsSettings = reactive<ToolsAiSettings>({
   id: null,
   model: 'deepseek-flash',
   temperature: 0.9,
-  maxTokens: 4096,
+  maxTokens: 32768,
   systemPrompt: DEFAULT_TOOLS_PROMPT,
   enableThinking: true,
   reasoningEffort: 'high',
@@ -129,7 +129,7 @@ function applyOutline(row: Row | undefined) {
   outlineSettings.id = Number(row.id);
   outlineSettings.model = String(row.model || 'deepseek-flash');
   outlineSettings.temperature = num(row.temperature, 0.8);
-  outlineSettings.maxTokens = num(row.max_tokens, 4096);
+  outlineSettings.maxTokens = num(row.max_tokens, 32768);
   outlineSettings.systemPrompt = String(row.system_prompt || DEFAULT_OUTLINE_PROMPT);
   outlineSettings.enableThinking = bool(row.enable_thinking, true);
   outlineSettings.reasoningEffort = String(row.reasoning_effort || 'high');
@@ -143,7 +143,7 @@ function applyChapter(row: Row | undefined) {
   chapterSettings.id = Number(row.id);
   chapterSettings.model = String(row.model || 'deepseek-flash');
   chapterSettings.temperature = num(row.temperature, 0.8);
-  chapterSettings.maxTokens = num(row.max_tokens, 4096);
+  chapterSettings.maxTokens = num(row.max_tokens, 32768);
   chapterSettings.chapterSystemPrompt = String(row.chapter_system_prompt || DEFAULT_CHAPTER_PROMPT);
   chapterSettings.enableThinking = bool(row.enable_thinking, true);
   chapterSettings.reasoningEffort = String(row.reasoning_effort || 'high');
@@ -157,7 +157,7 @@ function applyBattle(row: Row | undefined) {
   battleSettings.id = Number(row.id);
   battleSettings.model = String(row.model || 'deepseek-flash');
   battleSettings.temperature = num(row.temperature, 0.8);
-  battleSettings.maxTokens = num(row.max_tokens, 4096);
+  battleSettings.maxTokens = num(row.max_tokens, 32768);
   battleSettings.systemPrompt = String(row.system_prompt || DEFAULT_BATTLE_PROMPT);
   battleSettings.enableThinking = bool(row.enable_thinking, true);
   battleSettings.reasoningEffort = String(row.reasoning_effort || 'high');
@@ -168,7 +168,7 @@ function applyTools(row: Row | undefined) {
   toolsSettings.id = Number(row.id);
   toolsSettings.model = String(row.model || 'deepseek-flash');
   toolsSettings.temperature = num(row.temperature, 0.9);
-  toolsSettings.maxTokens = num(row.max_tokens, 4096);
+  toolsSettings.maxTokens = num(row.max_tokens, 32768);
   toolsSettings.systemPrompt = String(row.system_prompt ?? DEFAULT_TOOLS_PROMPT);
   toolsSettings.enableThinking = bool(row.enable_thinking, true);
   toolsSettings.reasoningEffort = String(row.reasoning_effort || 'high');

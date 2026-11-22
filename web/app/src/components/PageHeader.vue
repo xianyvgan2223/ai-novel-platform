@@ -44,7 +44,10 @@ function goBack() {
   align-items: flex-start;
   gap: 14px;
   min-width: 0;
+  flex: 1 1 0;
 }
+
+.page-actions { flex: 0 0 auto; }
 
 .head-text { min-width: 0; }
 

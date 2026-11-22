@@ -49,7 +49,9 @@ void main() {
   OutlineEditController build() {
     // outline.id 传 null：本组用例只验证内存里的结构改动与历史，
     // 不落库（落库由 OutlineChapterDbHelper 的方法承担）
-    final ctrl = OutlineEditController(OutlineRecord(title: 'T', content: content));
+    final ctrl = OutlineEditController(
+      OutlineRecord(title: 'T', content: content),
+    );
     ctrl.init(chapters());
     return ctrl;
   }
@@ -81,9 +83,10 @@ void main() {
 
       expect(c.drafts.map((d) => d.title).toList(), ['甲', '夹心', '乙', '丙']);
       expect(
-        parseOutlineEvents(c.outlineContent, outlineId: 7)
-            .map((e) => e.eventTitle)
-            .toList(),
+        parseOutlineEvents(
+          c.outlineContent,
+          outlineId: 7,
+        ).map((e) => e.eventTitle).toList(),
         ['甲', '夹心', '乙', '丙'],
       );
       // 序号是重编过的：草稿顺序与正文顺序逐条对齐
@@ -217,9 +220,10 @@ void main() {
 
       expect(ctrl.outlineContent.contains('乙'), isFalse, reason: '点的那条要删掉');
       expect(
-        parseOutlineEvents(ctrl.outlineContent, outlineId: 7)
-            .map((e) => e.eventTitle)
-            .toList(),
+        parseOutlineEvents(
+          ctrl.outlineContent,
+          outlineId: 7,
+        ).map((e) => e.eventTitle).toList(),
         ['甲', '丙', '丁'],
         reason: '只该少掉「乙」，别的事件一条都不能少',
       );
@@ -233,13 +237,7 @@ void main() {
       final ctrl = OutlineEditController(
         OutlineRecord(
           title: 'T',
-          content: [
-            '══ 大事件1：甲 ══',
-            '甲的概要',
-            '',
-            '○ 小事件1：乙',
-            '乙的概要',
-          ].join('\n'),
+          content: ['══ 大事件1：甲 ══', '甲的概要', '', '○ 小事件1：乙', '乙的概要'].join('\n'),
         ),
       );
       ctrl.init([
@@ -327,11 +325,14 @@ void main() {
       final c = buildSubset();
       c.addEvent(index: 0, isMajor: true, title: '小鹿'); // 页面上点的是「上方」
 
-      expect(
-        titles(c),
-        ['甲', '乙', '丙', '小鹿', '丁', '戊'],
-        reason: '新事件必须紧挨着它上面那张卡片，前面的甲/乙/丙一条都不能被顶掉',
-      );
+      expect(titles(c), [
+        '甲',
+        '乙',
+        '丙',
+        '小鹿',
+        '丁',
+        '戊',
+      ], reason: '新事件必须紧挨着它上面那张卡片，前面的甲/乙/丙一条都不能被顶掉');
       // 序号是**全局**的：新事件是第 4 个，丁顺延成第 5 个
       expect(c.drafts[0].eventIndex, 4);
       expect(c.drafts[1].eventIndex, 5);
@@ -469,10 +470,7 @@ void main() {
       expect(parseOutlineEvents(c.outlineContent, outlineId: 7).length, 3);
       expect(textTitle(c, 2), '乙');
       expect(
-        parseOutlineEvents(
-          c.outlineContent,
-          outlineId: 7,
-        )[1].eventSummary,
+        parseOutlineEvents(c.outlineContent, outlineId: 7)[1].eventSummary,
         '乙的概要',
       );
       expect(c.hasStructureChanges, isFalse);
@@ -570,6 +568,35 @@ void main() {
     });
   });
 
+  group('保存时自动重排事件序号', () {
+    test('中间插入小事件：保存后它之后的同组小事件顺延，不撞号', () async {
+      final c = build(); // 大事件1甲 / 小事件1乙 / 大事件2丙
+      c.addEvent(index: 1, isMajor: false, title: '新小事件');
+      // 新标题行当场写的是它真正的编号（甲名下第 1 个小事件）
+      expect(c.outlineContent, contains('○ 小事件1：新小事件'));
+
+      await c.saveAll();
+      expect(c.saveError, isEmpty);
+      expect(c.outlineContent, contains('○ 小事件1：新小事件'));
+      expect(c.outlineContent, contains('○ 小事件2：乙'));
+      expect(c.outlineContent, isNot(contains('○ 小事件1：乙')));
+      c.dispose();
+    });
+
+    test('中间插入大事件：它自己和后面的丙都按大事件计数组重排', () async {
+      final c = build(); // 甲=大事件1、丙=大事件2
+      c.addEvent(index: 2, isMajor: true, title: '新大事件');
+      expect(c.outlineContent, contains('══ 大事件2：新大事件 ══'));
+
+      await c.saveAll();
+      expect(c.saveError, isEmpty);
+      expect(c.outlineContent, contains('══ 大事件2：新大事件 ══'));
+      expect(c.outlineContent, contains('══ 大事件3：丙 ══'));
+      expect(c.outlineContent, isNot(contains('══ 大事件2：丙 ══')));
+      c.dispose();
+    });
+  });
+
   group('大事件序号：不依赖「全篇章节是否已读回来」', () {
     test('新增一个大事件后，后面的大事件序号当场顺延', () {
       final c = build();
@@ -630,7 +657,9 @@ void main() {
         );
 
     test('全篇五个事件：小事件在大事件名下从 1 起，大事件没有小事件序号', () {
-      final c = OutlineEditController(OutlineRecord(title: 'T', content: whole));
+      final c = OutlineEditController(
+        OutlineRecord(title: 'T', content: whole),
+      );
       c.init([
         ch(1, 1, 'major', '甲'),
         ch(2, 2, 'minor', '乙'),
@@ -648,7 +677,9 @@ void main() {
 
     test('只勾选一章时，序号仍按全篇算（不是「本页第 1 张」）', () {
       // 只把「戊」交给编辑页（章节列表页的「编辑」按钮就是只传一章）
-      final c = OutlineEditController(OutlineRecord(title: 'T', content: whole));
+      final c = OutlineEditController(
+        OutlineRecord(title: 'T', content: whole),
+      );
       c.init([ch(5, 5, 'minor', '戊')]);
       addTearDown(c.dispose);
 
@@ -659,7 +690,9 @@ void main() {
     });
 
     test('新增小事件后，后面小事件的序号当场顺延；跨大事件重新从 1 起', () {
-      final c = OutlineEditController(OutlineRecord(title: 'T', content: whole));
+      final c = OutlineEditController(
+        OutlineRecord(title: 'T', content: whole),
+      );
       c.init([
         ch(1, 1, 'major', '甲'),
         ch(2, 2, 'minor', '乙'),
@@ -672,10 +705,14 @@ void main() {
       // 在「乙」上方插入一个小事件（默认它落在「甲」名下）
       c.addEvent(index: 1, isMajor: false, title: '新小事件');
 
-      expect(
-        c.drafts.map((d) => d.title).toList(),
-        ['甲', '新小事件', '乙', '丙', '丁', '戊'],
-      );
+      expect(c.drafts.map((d) => d.title).toList(), [
+        '甲',
+        '新小事件',
+        '乙',
+        '丙',
+        '丁',
+        '戊',
+      ]);
       expect(c.minorNumberOfDraft(c.drafts[1]), 1);
       expect(c.minorNumberOfDraft(c.drafts[2]), 2);
       expect(c.minorNumberOfDraft(c.drafts[3]), 3);
@@ -683,7 +720,9 @@ void main() {
     });
 
     test('删掉大事件后，名下小事件并入上一个大事件并重新编号', () {
-      final c = OutlineEditController(OutlineRecord(title: 'T', content: whole));
+      final c = OutlineEditController(
+        OutlineRecord(title: 'T', content: whole),
+      );
       c.init([
         ch(1, 1, 'major', '甲'),
         ch(2, 2, 'minor', '乙'),

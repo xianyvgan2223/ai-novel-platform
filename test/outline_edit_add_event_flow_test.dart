@@ -109,6 +109,18 @@ void main() {
     expect(find.text('测试小说'), findsOneWidget);
   });
 
+  testWidgets('顶栏「重构」进入事件重构页', (tester) async {
+    await pumpPage(tester);
+
+    expect(find.text('重构'), findsOneWidget);
+    await tester.tap(find.text('重构'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('事件重构'), findsOneWidget);
+    expect(find.text('开始重构'), findsOneWidget);
+    expect(find.textContaining('重构范围：'), findsOneWidget);
+  });
+
   testWidgets('「⋯」菜单点添加：先选上方/下方，再选类型；选「下方」加在它后面', (tester) async {
     await pumpPage(tester);
 

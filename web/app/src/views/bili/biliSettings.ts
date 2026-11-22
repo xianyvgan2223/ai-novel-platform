@@ -20,7 +20,7 @@ export const biliSummarySettings = reactive<BiliSummarySettings>({
   id: null,
   model: 'deepseek-flash',
   temperature: 0.3,
-  maxTokens: 4096,
+  maxTokens: 32768,
   systemPrompt: '',
   enableThinking: true,
   reasoningEffort: 'high',
@@ -41,7 +41,7 @@ function apply(row: Row | undefined): void {
   biliSummarySettings.id = Number(row.id);
   biliSummarySettings.model = String(row.model || 'deepseek-flash');
   biliSummarySettings.temperature = num(row.temperature, 0.3);
-  biliSummarySettings.maxTokens = num(row.max_tokens, 4096);
+  biliSummarySettings.maxTokens = num(row.max_tokens, 32768);
   biliSummarySettings.systemPrompt = String(row.system_prompt ?? '');
   biliSummarySettings.enableThinking = bool(row.enable_thinking, true);
   biliSummarySettings.reasoningEffort = String(row.reasoning_effort || 'high');

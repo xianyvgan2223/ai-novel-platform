@@ -7,9 +7,11 @@ import '../../shared/data/outline_record_db_helper.dart';
 import '../../shared/domain/outline_chapter.dart';
 import '../../shared/domain/outline_record.dart';
 import '../../shared/outline_event_parser.dart';
+import '../../shared/outline_event_syntax.dart';
 import '../../shared/outline_text_sync.dart';
 import '../model/outline_edit_chat_message.dart';
 import '../model/outline_edit_draft.dart';
+import '../model/outline_restructure_models.dart';
 import '../service/outline_edit_service.dart';
 
 /// 新事件的标题占位：卡片标题留空会让大纲正文写出「大事件3：」这类断行，
@@ -262,6 +264,9 @@ class OutlineEditController extends ChangeNotifier {
   _OutlineSnapshot? _historyBaseline; // 上一次改动前的状态
   _OutlineSnapshot? _committed; // 窗口起点之后的状态
   _OutlineSnapshot? _savedShape; // 已落库结构（未保存判定用）
+  // 最近一次真正保存到 DB 的完整状态（含行 id / 正文）。撤销 / 反撤销回到
+  // 保存前时，用它把「当前内存」与「库里」的差异补成可保存的改动。
+  _OutlineSnapshot? _persistedSnapshot;
   Timer? _historyTimer; // 连续输入的合并计时器
   bool _applyingHistory = false; // 撤销/反撤销回写文本时不重复记录历史
   bool _pendingHistory = false; // 尚有未并入撤销栈的改动
@@ -283,6 +288,7 @@ class OutlineEditController extends ChangeNotifier {
     _historyBaseline = snap;
     _committed = snap;
     _savedShape = snap;
+    _persistedSnapshot = snap;
     _loadContext();
   }
 
@@ -437,7 +443,9 @@ class OutlineEditController extends ChangeNotifier {
       final ordinal = _globalOrdinalOf(drafts[anchorAt]);
       if (ordinal != null) return below ? ordinal + 1 : ordinal;
     }
-    return (_globalOrdinalOf(drafts.last) ?? countOutlineEvents(outlineContent)) + 1;
+    return (_globalOrdinalOf(drafts.last) ??
+            countOutlineEvents(outlineContent)) +
+        1;
   }
 
   /// 某张卡片在正文里的全局事件序号；找不到返回 null。
@@ -494,6 +502,179 @@ class OutlineEditController extends ChangeNotifier {
     _syncAllChaptersOrder();
     _syncHistoryAfterStructureChange(before);
     _safeNotify();
+  }
+
+  /// 把「事件重构」选中的一轮结果应用到当前编辑页。
+  ///
+  /// 选区在进入重构页时已经固定（[scope]）。这里做三件事：
+  /// 1. 用规范事件行替换大纲正文里的整段选区，保证下次解析能正确载入；
+  /// 2. 替换 / 更新卡片列表；
+  /// 3. 把整个操作记成**一步**撤销，而不是十几条文本改动。
+  ///
+  /// 返回空串表示成功，否则是给用户看的原因。
+  String applyRestructure({
+    required OutlineRestructureScope scope,
+    required OutlineRestructureResult result,
+  }) {
+    if (result.events.isEmpty) return '重构结果为空';
+    final events = <OutlineRestructureEvent>[
+      for (final e in result.events)
+        OutlineRestructureEvent(
+          isMajor: e.isMajor,
+          title: stripNestedEventPrefix(e.title).trim(),
+          summary: e.summary.trim(),
+        ),
+    ];
+    if (events.any((e) => e.title.isEmpty)) return '重构结果里有事件缺少标题';
+    if (scope.hasMajor) {
+      if (!events.first.isMajor) return '重构结果必须从大事件开始';
+      var seenMajor = false;
+      for (final e in events) {
+        if (e.isMajor) {
+          seenMajor = true;
+        } else if (!seenMajor) {
+          return '重构结果里的小事件出现在大事件之前';
+        }
+      }
+      if (!seenMajor) return '重构结果里没有大事件';
+      if (!scope.hasMinor && events.any((e) => !e.isMajor)) {
+        return '本次只选了大事件，重构结果里不能补写小事件';
+      }
+    } else if (events.any((e) => e.isMajor)) {
+      return '本次只选了小事件，重构结果里不能出现大事件';
+    }
+
+    final selected = <OutlineEditDraft>[];
+    for (final id in scope.selectedLocalIds) {
+      OutlineEditDraft? found;
+      for (final d in drafts) {
+        if (d.localId == id) {
+          found = d;
+          break;
+        }
+      }
+      if (found == null) return '选区已经变化，请关闭重构页后重新选择';
+      selected.add(found);
+    }
+    if (selected.isEmpty) return '选区已经变化，请重新选择';
+    final firstAt = drafts.indexOf(selected.first);
+    if (firstAt < 0) return '选区已经变化，请重新选择';
+    for (var i = 0; i < selected.length; i++) {
+      if (firstAt + i >= drafts.length ||
+          !identical(drafts[firstAt + i], selected[i])) {
+        return '选区已经变化，请重新选择';
+      }
+    }
+    if (selected.first.eventIndex != scope.startEventIndex ||
+        selected.last.eventIndex != scope.endEventIndex) {
+      return '选区已经变化，请关闭重构页后重新选择';
+    }
+
+    final sameShape =
+        events.length == selected.length &&
+        [
+          for (var i = 0; i < events.length; i++)
+            events[i].isMajor == selected[i].isMajor,
+        ].every((same) => same);
+    var sameContent = sameShape;
+    if (sameContent) {
+      for (var i = 0; i < events.length; i++) {
+        if (events[i].title != selected[i].title ||
+            events[i].summary != selected[i].summary) {
+          sameContent = false;
+          break;
+        }
+      }
+    }
+    if (sameContent) return '这一版与当前大纲一致，没有需要应用的修改';
+
+    final before = _flushPendingHistory();
+    if (chatting) stopChat();
+
+    final updated = replaceOutlineEventRange(
+      outlineContent,
+      startEventIndex: scope.startEventIndex,
+      endEventIndex: scope.endEventIndex,
+      events: [
+        for (final e in events)
+          OutlineTextEvent(
+            isMajor: e.isMajor,
+            title: e.title,
+            summary: e.summary,
+          ),
+      ],
+    );
+    if (updated == null) return '找不到选区对应的大纲正文，请保存后重试';
+    // 标题行先按块内顺序写；下面全篇重排成正确的全局编号。
+    outlineContent = renumberOutlineEvents(updated);
+
+    if (sameShape) {
+      // 数量与类型不变：保留原行 id / 正文，只更新标题、概要。
+      // 把保存基线一起改成新值并置 forceDirty，既避免保存时 merge 找不到
+      // 旧标题，又保证 saveAll 仍会写数据库。
+      _applyingHistory = true;
+      try {
+        for (var i = 0; i < events.length; i++) {
+          final d = selected[i];
+          d.savedTitle = events[i].title;
+          d.savedSummary = events[i].summary;
+          d.forceDirty = true;
+          if (d.titleCtrl.text != events[i].title) {
+            d.titleCtrl.text = events[i].title;
+          }
+          if (d.summaryCtrl.text != events[i].summary) {
+            d.summaryCtrl.text = events[i].summary;
+          }
+        }
+      } finally {
+        _applyingHistory = false;
+      }
+    } else {
+      final insertAt = firstAt;
+      for (final d in selected) {
+        if (!d.isNew && d.chapterId != 0) {
+          _deletedChapterIds.add(d.chapterId);
+          allChapters.removeWhere((c) => c.id == d.chapterId);
+        }
+        drafts.remove(d);
+        d.dispose();
+      }
+      final created = <OutlineEditDraft>[
+        for (final e in events)
+          OutlineEditDraft(
+            OutlineChapter(
+              outlineId: outline.id ?? 0,
+              eventIndex: 0,
+              eventType: e.isMajor ? 'major' : 'minor',
+              eventTitle: e.title,
+              eventSummary: e.summary,
+            ),
+            localId: _nextLocalId++,
+            isNew: true,
+          )..onChanged = _onDraftChanged,
+      ];
+      drafts.insertAll(insertAt, created);
+      _renumberDrafts();
+    }
+    _structureEdited = true;
+    _syncAllChaptersOrder();
+    if (aiTargetIndex < 0 || aiTargetIndex >= drafts.length) {
+      aiTargetIndex = drafts.isEmpty ? 0 : drafts.length - 1;
+    }
+
+    final after = _takeSnapshot();
+    if (!before.sameAs(after)) {
+      if (!before.sameShapeAs(after)) {
+        _undoStack.removeWhere((s) => !s.sameShapeAs(before));
+      }
+      _undoStack.add(before);
+      if (_undoStack.length > _maxHistory) _undoStack.removeAt(0);
+      _redoStack.clear();
+      _historyBaseline = after;
+      _committed = after;
+    }
+    _safeNotify();
+    return '';
   }
 
   /// 按当前顺序重编所有草稿的事件序号。
@@ -557,6 +738,7 @@ class OutlineEditController extends ChangeNotifier {
     final target = _undoStack.removeLast();
     _applySnapshot(target);
     _commitSnapshot(target);
+    _reconcileHistoryRevert();
     if (_chatTargetGone()) aiTargetIndex = 0;
     _safeNotify();
   }
@@ -571,6 +753,7 @@ class OutlineEditController extends ChangeNotifier {
     final target = _redoStack.removeLast();
     _applySnapshot(target);
     _commitSnapshot(target);
+    _reconcileHistoryRevert();
     if (_chatTargetGone()) aiTargetIndex = 0;
     _safeNotify();
   }
@@ -585,8 +768,88 @@ class OutlineEditController extends ChangeNotifier {
     _committed = snap;
     _pendingHistory = false;
     if (_savedShape != null && !_savedShape!.sameShapeAs(snap)) {
-      _savedShape = snap;
+      // 只有撤销回到「上次落库的结构」时才把已保存基线一起跟过去。
+      // 保存之后又撤销回保存前的结构（例如重构保存后撤回），当前内存与 DB
+      // 已经不一致，此时绝不能把 _savedShape 改成旧结构——否则 hasStructureChanges
+      // 会变 false，保存按钮看起来无改动，用户无法把撤回写回库里。
+      final persisted = _persistedSnapshot;
+      if (persisted != null && persisted.sameShapeAs(snap)) {
+        _savedShape = snap;
+      }
     }
+  }
+
+  /// 撤销 / 反撤销后，把「当前内存状态」与「上次落库状态」的差异补成
+  /// 可保存的改动。
+  ///
+  /// 解决场景：重构并保存成功 → 点撤销回到重构前 → 再点保存。
+  /// 此时草稿的 `isDirty` 可能全是 false（撤销恢复的是旧保存基线），
+  /// 结构看起来也没变（同数量重构），`saveAll` 会直接返回 0，导致撤回写不回库。
+  /// 这里按行 id 对比：
+  /// - 库里有、当前没有的行 → 加入待删除；
+  /// - 当前有、库里没有的行（重构时删掉、撤销又恢复的旧行）→ 改成待插入，
+  ///   并保留原来的正文；
+  /// - 两边都有的行，标题/概要与库里不同 → forceDirty，强制保存。
+  void _reconcileHistoryRevert() {
+    final persisted = _persistedSnapshot;
+    if (persisted == null) return;
+    final savedById = <int, _OutlineDraftState>{
+      for (final s in persisted.states)
+        if (s.chapter.id != null) s.chapter.id!: s,
+    };
+    final currentIds = <int>{
+      for (final d in drafts)
+        if (d.chapterId != 0) d.chapterId,
+    };
+
+    // 保存过、现在已被撤销掉的行：保存时删除。
+    for (final id in savedById.keys) {
+      if (!currentIds.contains(id)) {
+        _deletedChapterIds.add(id);
+        allChapters.removeWhere((c) => c.id == id);
+      }
+    }
+
+    for (final d in drafts) {
+      final id = d.chapterId;
+      if (id == 0) continue; // 本来就是新增行，保存时会 INSERT
+      final saved = savedById[id];
+      if (saved == null) {
+        // 上一次保存时被重构删掉、撤销后又恢复的旧行：库里已经没有它了。
+        // 改成新行重新 INSERT，并保留快照里的正文 / 小结 / 账本。
+        final c = d.chapter;
+        d.adoptChapter(
+          OutlineChapter(
+            outlineId: c.outlineId,
+            eventIndex: c.eventIndex,
+            eventType: c.eventType,
+            eventTitle: d.title,
+            eventSummary: d.summary,
+            content: c.content,
+            status: c.status,
+            aiSummary: c.aiSummary,
+            storyState: c.storyState,
+            createdAt: c.createdAt,
+            updatedAt: c.updatedAt,
+          ),
+        );
+        d.isNew = true;
+        continue;
+      }
+      if (saved.title != d.title || saved.summary != d.summary) {
+        d.forceDirty = true;
+      }
+    }
+    _syncAllChaptersOrder();
+  }
+
+  /// 测试钩子：把当前内存状态当成「刚保存到 DB」的状态，用来验证
+  /// 保存后撤销再保存的差异补写逻辑（测试环境没有真实 sqflite）。
+  @visibleForTesting
+  void debugMarkPersistedForTest() {
+    _persistedSnapshot = _takeSnapshot();
+    _savedShape = _persistedSnapshot;
+    _committed = _persistedSnapshot;
   }
 
   /// AI 目标是否已经不在页面上（被撤销 / 反撤销换掉了）
@@ -596,21 +859,19 @@ class OutlineEditController extends ChangeNotifier {
   /// 大纲正文。带上卡片是为了撤销 / 反撤销能连同「刚新增的卡片」「刚删掉的卡片」
   /// 一起还原；带上正文同理——增删事件改的就是正文，只还原卡片的话，
   /// 撤销之后卡片回来了、正文里那一行仍然缺着（见 [_applySnapshot]）。
-  _OutlineSnapshot _takeSnapshot() => _OutlineSnapshot(
-    [
-      for (final d in drafts)
-        _OutlineDraftState(
-          localId: d.localId,
-          chapter: d.chapter,
-          title: d.titleCtrl.text,
-          summary: d.summaryCtrl.text,
-          savedTitle: d.savedTitle,
-          savedSummary: d.savedSummary,
-          isNew: d.isNew,
-        ),
-    ],
-    outlineContent,
-  );
+  _OutlineSnapshot _takeSnapshot() => _OutlineSnapshot([
+    for (final d in drafts)
+      _OutlineDraftState(
+        localId: d.localId,
+        chapter: d.chapter,
+        title: d.titleCtrl.text,
+        summary: d.summaryCtrl.text,
+        savedTitle: d.savedTitle,
+        savedSummary: d.savedSummary,
+        isNew: d.isNew,
+        forceDirty: d.forceDirty,
+      ),
+  ], outlineContent);
 
   /// [localId] 这张卡片在**上一次改动前**的状态。
   ///
@@ -625,6 +886,7 @@ class OutlineEditController extends ChangeNotifier {
     var oldSavedTitle = '';
     var oldSavedSummary = '';
     var oldIsNew = false;
+    var oldForceDirty = false;
     for (final snap in [_committed, ..._redoStack.reversed]) {
       if (snap == null) continue;
       for (final s in snap.states) {
@@ -634,6 +896,7 @@ class OutlineEditController extends ChangeNotifier {
         oldSavedTitle = s.savedTitle;
         oldSavedSummary = s.savedSummary;
         oldIsNew = s.isNew;
+        oldForceDirty = s.forceDirty;
         break;
       }
       if (oldTitle != null) break;
@@ -655,6 +918,7 @@ class OutlineEditController extends ChangeNotifier {
                 ? oldSavedSummary
                 : d.savedSummary,
             isNew: d.localId == localId ? oldIsNew : d.isNew,
+            forceDirty: d.localId == localId ? oldForceDirty : d.forceDirty,
           ),
       ],
       // 文本改动不动正文，正文取当前值即可
@@ -690,9 +954,11 @@ class OutlineEditController extends ChangeNotifier {
             summary: s.summary,
             savedTitle: s.savedTitle,
             savedSummary: s.savedSummary,
+            forceDirty: s.forceDirty,
           );
         } else {
           d.isNew = s.isNew;
+          d.forceDirty = s.forceDirty;
           d.savedTitle = s.savedTitle;
           d.savedSummary = s.savedSummary;
           if (d.titleCtrl.text != s.title) d.titleCtrl.text = s.title;
@@ -736,7 +1002,6 @@ class OutlineEditController extends ChangeNotifier {
     return _takeSnapshot();
   }
 
-
   /// 结构改动（增删事件）后把编辑历史接上。
   ///
   /// 记法与文本改动一致：把「改动前的状态」压进撤销栈，改动后的状态作为
@@ -778,7 +1043,15 @@ class OutlineEditController extends ChangeNotifier {
       //    新增行的标题 / 概要在 INSERT 时就已经写进去了（随后 markSaved 会把
       //    它们的 isDirty 清掉），所以这里要把插入数一并计入返回值，
       //    否则保存完会提示「没有需要保存的修改」。
-      if (structureDirty) saved += await _saveStructure();
+      if (structureDirty) {
+        // 增删事件会改变后面事件的编号：新增时只保证了新标题行自己的编号正确，
+        // 它之后的事件（以及删除后前移的事件）还停在旧编号上。保存前按最终顺序
+        // 统一重排，再让 _saveStructure 按同一顺序写 DB 的 event_index。
+        // 只改编号，不动标题格式、缩进与概要。
+        outlineContent = renumberOutlineEvents(outlineContent);
+        _renumberDrafts();
+        saved += await _saveStructure();
+      }
 
       // 2) 再写标题与概要（含上一步刚入库的新行），并同步回大纲正文
       for (final d in dirty) {
@@ -812,6 +1085,7 @@ class OutlineEditController extends ChangeNotifier {
       // 保存后当前状态就是新的「已提交状态」与「已落库结构」
       _committed = _takeSnapshot();
       _savedShape = _committed;
+      _persistedSnapshot = _committed;
     } catch (e) {
       saveError = e.toString().replaceFirst('Exception: ', '');
     } finally {
@@ -843,6 +1117,14 @@ class OutlineEditController extends ChangeNotifier {
         // 空标题回填占位标题，与大纲正文里写的标题保持一致
         eventTitle: d.title.isEmpty ? kNewEventTitle : d.title,
         eventSummary: d.summary,
+        // 撤销「重构保存」恢复出来的旧行也走这里：必须把正文 / 小结 / 账本
+        // 一起插回，否则撤销后就只剩空壳。
+        content: d.chapter.content,
+        status: d.chapter.status,
+        aiSummary: d.chapter.aiSummary,
+        storyState: d.chapter.storyState,
+        createdAt: d.chapter.createdAt,
+        updatedAt: d.chapter.updatedAt,
       );
       _adoptInsertedId(d, id, outlineId);
       inserted++;
@@ -1319,7 +1601,8 @@ class OutlineEditController extends ChangeNotifier {
   /// 并在【后续事件】里让位（[_nextMajorId] → [_adjacentText]）。近的时候留在
   /// 【后续事件】、远的时候另开一节，同一个开关会有两种表现，用户看不懂；
   /// 恒定一种表现才好解释：开了就一定有这一节。
-  OutlineChapter? _nextMajorToInject(OutlineEditDraft draft) => _nextMajor(draft);
+  OutlineChapter? _nextMajorToInject(OutlineEditDraft draft) =>
+      _nextMajor(draft);
 
   /// 「下一个大事件」要从【后续事件】里让位的那个 id（开关关闭 / 没有下一个时为 null）
   Set<int> _nextMajorId(OutlineEditDraft draft) {
@@ -1427,6 +1710,7 @@ class _OutlineDraftState {
   final String savedTitle;
   final String savedSummary;
   final bool isNew;
+  final bool forceDirty;
 
   const _OutlineDraftState({
     required this.localId,
@@ -1436,6 +1720,7 @@ class _OutlineDraftState {
     required this.savedTitle,
     required this.savedSummary,
     required this.isNew,
+    required this.forceDirty,
   });
 
   bool sameAs(_OutlineDraftState other) =>
@@ -1445,6 +1730,7 @@ class _OutlineDraftState {
       savedTitle == other.savedTitle &&
       savedSummary == other.savedSummary &&
       isNew == other.isNew &&
+      forceDirty == other.forceDirty &&
       chapter.id == other.chapter.id &&
       chapter.eventIndex == other.chapter.eventIndex &&
       chapter.eventType == other.chapter.eventType;

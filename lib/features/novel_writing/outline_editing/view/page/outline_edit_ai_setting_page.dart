@@ -31,6 +31,7 @@ class _OutlineEditAiSettingPageState extends State<OutlineEditAiSettingPage> {
   String _model = 'deepseek-flash';
   bool _enableThinking = true;
   String _reasoningEffort = 'high';
+  bool _pauseAfterMajors = false;
 
   /// 保存时保留章节写作页自己的其它字段（系统提示、字数、剧情状态账本），
   /// 只覆盖本页展示的四个 AI 参数。
@@ -54,6 +55,7 @@ class _OutlineEditAiSettingPageState extends State<OutlineEditAiSettingPage> {
         _model = setting.model;
         _enableThinking = setting.enableThinking;
         _reasoningEffort = setting.reasoningEffort;
+        _pauseAfterMajors = setting.restructurePauseAfterMajors;
       }
     } catch (_) {
       // 首次启动 / widget test 下数据库不可用：沿用字段默认值继续渲染
@@ -68,6 +70,7 @@ class _OutlineEditAiSettingPageState extends State<OutlineEditAiSettingPage> {
       maxTokens: _maxTokens,
       enableThinking: _enableThinking,
       reasoningEffort: _reasoningEffort,
+      restructurePauseAfterMajors: _pauseAfterMajors,
     );
     await OutlineDbHelper().saveChapterSettings(next.toMap());
     if (mounted) {
@@ -149,8 +152,31 @@ class _OutlineEditAiSettingPageState extends State<OutlineEditAiSettingPage> {
                   ],
                 ),
                 const SettingsNote(
-                  text: '思考深度越高，推理更充分，但耗时与消耗的 token 也更多；'
+                  text:
+                      '思考深度越高，推理更充分，但耗时与消耗的 token 也更多；'
                       '关闭「思考模式」时该设置不生效。',
+                ),
+
+                // ── 事件重构 ──
+                const SettingsSectionHeader(
+                  icon: Icons.account_tree_outlined,
+                  title: '事件重构',
+                  subtitle: '控制「重构」对话里大事件与小事件的生成节奏',
+                ),
+                SettingsCard(
+                  children: [
+                    SettingsSwitchRow(
+                      label: '大事件检查点',
+                      subtitle: '开启后先生成大事件并暂停，修改确认后再生成小事件',
+                      initialValue: _pauseAfterMajors,
+                      onChanged: (v) => setState(() => _pauseAfterMajors = v),
+                    ),
+                  ],
+                ),
+                const SettingsNote(
+                  text:
+                      '默认关闭。开启后，每次在「事件重构」里发起重构都会先停在'
+                      '大事件检查点，可改标题 / 概要或重新生成大事件，再继续生成小事件。',
                 ),
 
                 // ── 生成参数 ──
@@ -187,7 +213,8 @@ class _OutlineEditAiSettingPageState extends State<OutlineEditAiSettingPage> {
                 ),
 
                 const SettingsNote(
-                  text: '模型、温度、最大生成长度与思考模式与「章节写作设置」共用；'
+                  text:
+                      '模型、温度、最大生成长度与思考模式与「章节写作设置」共用；'
                       '思考深度目前只用于大纲编辑 AI。'
                       '大纲编辑的系统提示由当前大纲、事件与前后上下文自动生成，不在此编辑。',
                 ),

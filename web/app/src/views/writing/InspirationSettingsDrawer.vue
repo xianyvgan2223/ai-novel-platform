@@ -30,7 +30,7 @@ async function save(): Promise<void> {
       ...form.value,
       systemPrompt: form.value.systemPrompt.trim(),
       temperature: Math.min(2, Math.max(0, Number(form.value.temperature) || 0)),
-      maxTokens: Math.min(32768, Math.max(256, Number(form.value.maxTokens) || 4096)),
+      maxTokens: Math.min(32768, Math.max(256, Number(form.value.maxTokens) || 32768)),
       concurrency: Math.min(10, Math.max(1, Number(form.value.concurrency) || 3)),
     };
     await saveSettings(next);
@@ -62,7 +62,7 @@ async function save(): Promise<void> {
 
       <el-form-item label="Max Tokens">
         <el-input-number v-model="form.maxTokens" :min="256" :max="32768" :step="512" controls-position="right" class="full" />
-        <div class="hint">单次推演的最大输出长度；长正文建议 4096 以上。</div>
+        <div class="hint">单次推演的最大输出长度；长正文建议 32768 以上。</div>
       </el-form-item>
 
       <el-form-item label="深度思考">

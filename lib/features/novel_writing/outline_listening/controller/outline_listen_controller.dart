@@ -107,6 +107,9 @@ class OutlineListenController extends ChangeNotifier {
 
   /// 进页面时体检出来的语音引擎问题（空串 = 没发现问题）
   String engineHint = '';
+
+  /// 最近一次引擎体检的完整状态（页面据此决定给「去系统设置」还是「去商店装引擎」）
+  TtsEngineStatus? engineStatus;
   bool _engineChecked = false;
 
   /// 是否读完了全部内容（自动连读走到末尾）
@@ -704,7 +707,6 @@ class OutlineListenController extends ChangeNotifier {
         language: settings.language,
         rate: settings.rate,
         pitch: settings.pitch,
-        voiceId: settings.ttsVoice,
       ),
     );
     if (_disposed || seq != _speechSeq) return false;
@@ -961,6 +963,9 @@ class OutlineListenController extends ChangeNotifier {
   Future<List<TtsEngineOption>> availableEngines() =>
       _engine.availableEngines();
 
+  /// 当前引擎是否可用（页面错误条据此决定是否给「去装引擎」入口）
+  bool get engineAvailable => _engine.isAvailable;
+
   /// 当前选中的引擎标识
   String get selectedEngineId => _engine.selectedEngineId;
 
@@ -999,11 +1004,10 @@ class OutlineListenController extends ChangeNotifier {
     _engineChecked = true;
     engineHint = '';
     final status = await _engine.diagnose();
+    engineStatus = status;
     if (_disposed) return '';
     if (!status.hasEngine) {
-      engineHint =
-          '未配置 DeepSeek API Key，DeepSeek 朗读不可用；'
-          '请先到「设置」中填写 API Key 后重试';
+      engineHint = '本机没有可用的「文字转语音」引擎；请点「去系统设置」安装或启用语音引擎';
     } else if (status.zhState == 'missing_data') {
       // 只有在**明确问出**缺中文语音包时才提示。引擎还没就绪时原生侧返回
       // unknown（不是 missing_data），这里就不会误报。

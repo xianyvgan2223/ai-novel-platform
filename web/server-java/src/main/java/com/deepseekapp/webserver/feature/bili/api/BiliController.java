@@ -202,11 +202,22 @@ public class BiliController {
         OutputStream out = response.getOutputStream();
         long startedAt = System.currentTimeMillis();
         try {
-            summaryService.stream(id, payload, (delta) -> {
-                Map<String, Object> event = new LinkedHashMap<>();
-                event.put("type", "delta");
-                event.put("text", delta);
-                writeEvent(out, event);
+            summaryService.stream(id, payload, new BiliSummaryService.Sink() {
+                @Override
+                public void thinking(String text) throws IOException {
+                    Map<String, Object> event = new LinkedHashMap<>();
+                    event.put("type", "thinking");
+                    event.put("text", text);
+                    writeEvent(out, event);
+                }
+
+                @Override
+                public void delta(String text) throws IOException {
+                    Map<String, Object> event = new LinkedHashMap<>();
+                    event.put("type", "delta");
+                    event.put("text", text);
+                    writeEvent(out, event);
+                }
             });
             Map<String, Object> done = new LinkedHashMap<>();
             done.put("type", "done");

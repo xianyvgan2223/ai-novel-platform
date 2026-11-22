@@ -81,6 +81,77 @@ public class WritingService {
         void accept(String delta) throws IOException;
     }
 
+    /**
+     * 通用多轮流式对话：同时回调 reasoning_content（思考内容）和正文。
+     * B站 AI 总结等页面需要显示思考过程时使用；settings 取自 body.settings。
+     */
+    public void streamChat(String system, List<Map<String, String>> history, Map<String, Object> body,
+                           DeltaSink thinking, DeltaSink content) throws IOException {
+        AiConfig config = requireConfig();
+        Map<String, Object> settings = settingsOf(body);
+        String extraPrompt = str(settings.get("systemPrompt"));
+        String finalSystem = extraPrompt == null || extraPrompt.isBlank()
+                ? system : system + "\n\n" + extraPrompt;
+
+        List<Map<String, String>> messages = new ArrayList<>();
+        Map<String, String> systemMessage = new LinkedHashMap<>();
+        systemMessage.put("role", "system");
+        systemMessage.put("content", finalSystem);
+        messages.add(systemMessage);
+        messages.addAll(history);
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("model", apiModel(firstNonBlank(str(settings.get("model")), config.model())));
+        payload.put("messages", messages);
+        payload.put("stream", true);
+        payload.put("temperature", numOf(settings.get("temperature"), 0.3));
+        payload.put("max_tokens", intOf(settings.get("maxTokens"), 32768));
+        applyThinking(payload, settings);
+
+        HttpResponse<InputStream> response;
+        try {
+            response = http.send(request(config, payload), HttpResponse.BodyHandlers.ofInputStream());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ApiException(504, "AI 请求被中断");
+        }
+        if (response.statusCode() != 200) {
+            String detail = new String(response.body().readAllBytes(), StandardCharsets.UTF_8);
+            throw new ApiException(502, describeHttpError(response.statusCode(), detail));
+        }
+
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                String trimmed = line.trim();
+                if (!trimmed.startsWith("data:")) {
+                    continue;
+                }
+                String data = trimmed.substring(5).trim();
+                if (data.isEmpty() || "[DONE]".equals(data)) {
+                    continue;
+                }
+                JsonNode chunk;
+                try {
+                    chunk = Json.MAPPER.readTree(data);
+                } catch (Exception ignored) {
+                    continue;
+                }
+                JsonNode delta = chunk.path("choices").path(0).path("delta");
+                String reasoning = delta.path("reasoning_content").asText("");
+                if (reasoning.isEmpty()) reasoning = delta.path("reasoning").asText("");
+                if (!reasoning.isEmpty() && thinking != null) {
+                    thinking.accept(reasoning);
+                }
+                String text = delta.path("content").asText("");
+                if (!text.isEmpty()) {
+                    content.accept(text);
+                }
+            }
+        }
+    }
+
     public record AiConfig(String apiKey, String baseUrl, String model, long timeoutMs) {
     }
 
@@ -105,7 +176,7 @@ public class WritingService {
         payload.put("messages", withExtraSystem(buildOptimizeMessages(body, actions), extraPrompt));
         payload.put("stream", true);
         payload.put("temperature", numOf(settings.get("temperature"), structure ? 0.6 : 0.9));
-        payload.put("max_tokens", intOf(settings.get("maxTokens"), 4096));
+        payload.put("max_tokens", intOf(settings.get("maxTokens"), 32768));
         applyThinking(payload, settings);
 
         HttpResponse<InputStream> response;

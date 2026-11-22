@@ -1,7 +1,5 @@
 package com.deepseekapp.webserver.feature.bili.service;
 
-import com.deepseekapp.webserver.ai.AiSettings;
-import com.deepseekapp.webserver.ai.NovelAiService;
 import com.deepseekapp.webserver.feature.writing.service.WritingService;
 import com.deepseekapp.webserver.web.ApiException;
 import org.springframework.stereotype.Service;
@@ -21,18 +19,17 @@ public class BiliSummaryService {
 
     private static final int TRANSCRIPT_LIMIT = 60000;
 
-    @FunctionalInterface
     public interface Sink {
+        void thinking(String text) throws IOException;
+
         void delta(String text) throws IOException;
     }
 
     private final BiliTranscriptStore store;
-    private final NovelAiService ai;
     private final WritingService writing;
 
-    public BiliSummaryService(BiliTranscriptStore store, NovelAiService ai, WritingService writing) {
+    public BiliSummaryService(BiliTranscriptStore store, WritingService writing) {
         this.store = store;
-        this.ai = ai;
         this.writing = writing;
     }
 
@@ -84,10 +81,7 @@ public class BiliSummaryService {
         system.append("\n【文字稿开始】\n").append(truncated)
                 .append("\n【文字稿结束】\n");
 
-        AiSettings settings = AiSettings.from(body);
-        for (String delta : ai.streamMessages(system.toString(), history, settings).toIterable()) {
-            sink.delta(delta);
-        }
+        writing.streamChat(system.toString(), history, body, sink::thinking, sink::delta);
     }
 
     /** 保存一条 AI 总结，作为独立记录；不修改原文稿。 */

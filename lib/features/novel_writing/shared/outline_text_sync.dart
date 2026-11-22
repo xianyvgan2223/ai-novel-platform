@@ -168,6 +168,63 @@ int countOutlineEvents(String content) {
   return n;
 }
 
+/// 事件标题行里「编号槽位」的正则：只换编号，保留缩进、markdown 前缀、
+/// `══` 装饰与标题原文。编号可以缺失，也可以是阿拉伯数字 / X / 中文数字 /
+/// 带圈数字——解析器允许这些写法，重排时统一成阿拉伯数字。
+final RegExp _eventNumberSlot = RegExp(
+  r'((?:大事件|小事件|Major|事件)\s*)'
+  r'(?:[0-9]+|[Xx]|[①②③④⑤⑥⑦⑧⑨⑩]|[一二三四五六七八九十百零]+)?'
+  r'(\s*[：:])',
+);
+
+/// 只替换一行事件标题里的编号，其余字符（缩进 / 装饰 / 标题）原样保留。
+String _withEventNumber(String raw, int number) {
+  return raw.replaceFirstMapped(
+    _eventNumberSlot,
+    (m) => '${m.group(1) ?? ''}$number${m.group(2) ?? ''}',
+  );
+}
+
+/// 按**当前顺序**重排大纲正文里的事件编号：
+/// - 大事件全篇连续编号（1、2、3……）
+/// - 小事件在每个大事件内部从 1 重新开始
+///
+/// 与 [normalizeOutlineText] 的区别：这里**只改编号**，不统一标题格式、
+/// 不剥缩进、不动概要。用于「大纲编辑」保存前修复新增 / 删除事件后遗留的
+/// 编号错位（例如在中间插入一个小事件后，后面小事件的编号需要顺延）。
+///
+/// 只重写被 [classifyOutlineLine] 识别为事件的行；识别不到事件时原样返回，
+/// 普通正文与空行逐字节保持不变。幂等：编号已经正确时返回同一内容。
+String renumberOutlineEvents(String content) {
+  final lines = content.split('\n');
+  final out = <String>[];
+  var majorSeq = 0;
+  var minorSeq = 0;
+  var changed = false;
+
+  for (final raw in lines) {
+    final line = classifyOutlineLine(raw);
+    if (line.isMajor) {
+      majorSeq++;
+      minorSeq = 0;
+      final updated = _withEventNumber(raw, majorSeq);
+      if (updated != raw) changed = true;
+      out.add(updated);
+      continue;
+    }
+    if (line.isMinor) {
+      minorSeq++;
+      final updated = _withEventNumber(raw, minorSeq);
+      if (updated != raw) changed = true;
+      out.add(updated);
+      continue;
+    }
+    out.add(raw);
+  }
+
+  return changed ? out.join('\n') : content;
+}
+
 /// 把一串卡片标题映射成它们在大纲正文里的**事件序号**（从 1 开始，全局）。
 ///
 /// 返回的列表与 [titles] 等长；找不到对应事件行的项为 null。
@@ -216,8 +273,10 @@ bool _blankAt(List<String> lines, int index) =>
 
 /// 在大纲正文里**新增一个事件块**（「大纲编辑」页添加事件用）。
 ///
-/// [eventIndex] 是新事件在**最终结构里的序号（从 1 开始）**：新块插到
+/// [eventIndex] 是新事件在**最终结构里的位置（从 1 开始）**：新块插到
 /// 该序号对应的那个事件行之前；序号大于现有事件数时追加到末尾。
+/// 注意它不是标题里要写的编号：大事件编号只数大事件，小事件编号在所属
+/// 大事件内部从 1 重新开始，二者都由插入点之前的正文现算（见 [_eventHeaderNumber]）。
 /// 新块只写标题行，概要留给调用方按同一套规则写回
 /// （[mergeEventIntoOutlineText]，见 OutlineEditController.saveAll）。
 ///
@@ -246,9 +305,13 @@ String insertEventIntoOutlineText(
       : lines[refAt].length - lines[refAt].trimLeft().length;
 
   final clean = title.trim();
+  // 标题里的 N 不是全局事件序号：大事件只数大事件，小事件要在所属大事件
+  // 内部重新计数。按插入点之前的正文算出真正的 N，否则「在中间加一个小事件」
+  // 会写成「○ 小事件5：…」，与它前面的「小事件1」直接撞号。
+  final headerNumber = _eventHeaderNumber(lines, target, isMajor: isMajor);
   final header = isMajor
-      ? formatMajorHeader(index, clean)
-      : formatMinorHeader(index, clean);
+      ? formatMajorHeader(headerNumber, clean)
+      : formatMinorHeader(headerNumber, clean);
   final block = <String>[' ' * indent + header];
 
   // 前面已经有内容时先补空行：新事件行必须是「独立事件行」，
@@ -268,8 +331,105 @@ String insertEventIntoOutlineText(
   return _collapseExcessBlankLines(lines).join('\n');
 }
 
-/// 删除大纲正文里第 [eventIndex] 个（从 1 开始）事件块。
+/// 新事件标题里应写的编号（从 1 开始）：插入点**之前**已出现的大事件数 +1，
+/// 或插入点之前、所属大事件名下已出现的小事件数 +1。
 ///
+/// [target] 是插入点所在的事件行下标（新块插在它前面）；追加到末尾时为 null，
+/// 此时统计整篇正文。大事件编号全篇连续；小事件遇到大事件就重新计数，
+/// 与 [normalizeOutlineText] / [renumberOutlineEvents] 的口径完全一致。
+int _eventHeaderNumber(
+  List<String> lines,
+  int? target, {
+  required bool isMajor,
+}) {
+  final end = target ?? lines.length;
+  var majorSeq = 0;
+  var minorSeq = 0;
+  for (var i = 0; i < end; i++) {
+    final line = classifyOutlineLine(lines[i]);
+    if (line.isMajor) {
+      majorSeq++;
+      minorSeq = 0;
+    } else if (line.isMinor) {
+      minorSeq++;
+    }
+  }
+  return isMajor ? majorSeq + 1 : minorSeq + 1;
+}
+
+/// 一段连续事件在正文里的最小描述（重构结果替换旧事件块时用）。
+class OutlineTextEvent {
+  final bool isMajor;
+  final String title;
+  final String summary;
+
+  const OutlineTextEvent({
+    required this.isMajor,
+    required this.title,
+    required this.summary,
+  });
+}
+
+/// 用 [events] 替换正文里第 [startEventIndex]–[endEventIndex] 个事件块。
+///
+/// 只替换这段事件自己的标题行与概要区，范围外的正文、幕标题、说明行原样
+/// 保留；新块统一写成规范事件行（大事件 `══ 大事件N：… ══`，小事件
+/// `○ 小事件N：…`），编号先按块内顺序写，调用方随后用
+/// [renumberOutlineEvents] 按全篇重排。
+///
+/// 找不到起止事件时返回 null，绝不猜位置。
+String? replaceOutlineEventRange(
+  String content, {
+  required int startEventIndex,
+  required int endEventIndex,
+  required List<OutlineTextEvent> events,
+}) {
+  if (events.isEmpty ||
+      startEventIndex < 1 ||
+      endEventIndex < startEventIndex) {
+    return null;
+  }
+  final lines = content.split('\n');
+  final startAt = _eventLineAt(lines, startEventIndex);
+  final endEventAt = _eventLineAt(lines, endEventIndex);
+  if (startAt == null || endEventAt == null) return null;
+  final endAt = _eventBlockEnd(lines, endEventAt);
+  final indent = lines[startAt].length - lines[startAt].trimLeft().length;
+
+  final block = <String>[];
+  var majorSeq = 0;
+  var minorSeq = 0;
+  for (final e in events) {
+    if (block.isNotEmpty) block.add('');
+    if (e.isMajor) {
+      majorSeq++;
+      minorSeq = 0;
+    } else {
+      minorSeq++;
+    }
+    final header = e.isMajor
+        ? formatMajorHeader(majorSeq, e.title)
+        : formatMinorHeader(minorSeq, e.title);
+    block.add(' ' * indent + header);
+    for (final line in e.summary.split('\n')) {
+      if (line.trim().isEmpty) continue;
+      block.add(' ' * (indent + 2) + line.trim());
+    }
+  }
+
+  final replacement = <String>[];
+  if (startAt > 0 && lines[startAt - 1].trim().isNotEmpty) {
+    replacement.add('');
+  }
+  replacement.addAll(block);
+  if (endAt < lines.length && lines[endAt].trim().isNotEmpty) {
+    replacement.add('');
+  }
+  lines.replaceRange(startAt, endAt, replacement);
+  return _collapseExcessBlankLines(lines).join('\n');
+}
+
+/// 删除大纲正文里第 [eventIndex] 个（从 1 开始）事件块。
 /// 删掉的是「标题行 + 它的概要区」（到下一个事件 / 幕标题 / 边界行之前），
 /// 与 [mergeEventIntoOutlineText] 认定的概要区完全一致，不会多删一行。
 /// 序号不存在时原样返回 [content]。

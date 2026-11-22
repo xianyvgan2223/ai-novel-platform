@@ -13,25 +13,20 @@ import 'tts_engine_io.dart'
 class TtsSpeechRequest {
   final String text;
 
-  /// BCP-47 语言标签（如 `zh-CN`）。DeepSeek TTS 会自动识别语种，此字段
-  /// 仅保留给引擎接口兼容；DeepSeek 引擎不会发送语言参数。
+  /// BCP-47 语言标签（如 `zh-CN`）。
   final String language;
 
-  /// 语速，1.0 为正常（DeepSeek TTS 官方不支持语速，仅保留接口字段）
+  /// 语速，1.0 为正常。
   final double rate;
 
-  /// 音调，1.0 为正常（DeepSeek TTS 官方不支持音调，仅保留接口字段）
+  /// 音调，1.0 为正常。
   final double pitch;
-
-  /// DeepSeek TTS 音色：stella / tide。为空时由引擎选择当前音色。
-  final String? voiceId;
 
   const TtsSpeechRequest({
     required this.text,
     this.language = 'zh-CN',
     this.rate = 1.0,
     this.pitch = 1.0,
-    this.voiceId,
   });
 }
 

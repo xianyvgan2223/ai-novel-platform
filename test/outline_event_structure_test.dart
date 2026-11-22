@@ -43,6 +43,10 @@ void main() {
       expect(summaryAt(out, 1), '甲的第一段\n甲的第二段'); // 概要没被吃掉
       expect(titleAt(out, 2), '新事件'); // 正好插在第 2 位
       expect(typeAt(out, 2), 'minor');
+      // 标题里的编号不是全局事件序号：它是「甲」名下的第 1 个小事件。
+      // 旧实现会把 eventIndex=2 直接写进标题，得到「小事件2」，与「乙」撞号。
+      expect(out.contains('○ 小事件1：新事件'), isTrue);
+      expect(out.contains('○ 小事件2：新事件'), isFalse);
       expect(titleAt(out, 3), '乙');
       expect(summaryAt(out, 3), '乙的概要');
       expect(titleAt(out, 4), '丙');
@@ -70,8 +74,24 @@ void main() {
       );
       expect(parseOutlineEvents(out, outlineId: 1).length, 4);
       expect(titleAt(out, 4), '尾巴');
+      // 正文里本来就只有甲、丙两个大事件，追加的是第 3 个，
+      // 不能拿全局事件序号 4 当大事件编号。
+      expect(out.contains('══ 大事件3：尾巴 ══'), isTrue);
       expect(summaryAt(out, 3), '丙的概要');
       expect(summaryAt(out, 1), '甲的第一段\n甲的第二段');
+    });
+
+    test('末尾追加小事件：在所属大事件内部从 1 重新计数', () {
+      final out = insertEventIntoOutlineText(
+        base,
+        eventIndex: 4,
+        isMajor: false,
+        title: '尾巴小事件',
+      );
+      expect(parseOutlineEvents(out, outlineId: 1).length, 4);
+      // 丙是最后的大事件，名下还没有小事件，所以这条是「小事件1」，
+      // 不是全局第 4 个事件的「小事件4」。
+      expect(out.contains('○ 小事件1：尾巴小事件'), isTrue);
     });
 
     test('空正文里新增：能解析出这一条', () {
@@ -169,12 +189,7 @@ void main() {
     });
 
     test('概要区紧挨着下一条标题时（中间没有空行）也能整块删掉', () {
-      final tight = [
-        '══ 大事件1：甲 ══',
-        '甲的概要',
-        '○ 小事件1：乙',
-        '乙的概要',
-      ].join('\n');
+      final tight = ['══ 大事件1：甲 ══', '甲的概要', '○ 小事件1：乙', '乙的概要'].join('\n');
       final out = removeEventFromOutlineText(tight, 1);
       expect(out.contains('甲'), isFalse);
       expect(titleAt(out, 1), '乙');
@@ -372,12 +387,7 @@ void main() {
   });
 
   group('mergeEventIntoOutlineText：序号错位时不再按标题兜底', () {
-    final content = [
-      '══ 大事件1：甲 ══',
-      '甲的概要',
-      '══ 大事件2：乙 ══',
-      '乙的概要',
-    ].join('\n');
+    final content = ['══ 大事件1：甲 ══', '甲的概要', '══ 大事件2：乙 ══', '乙的概要'].join('\n');
 
     test('序号位置上标题对不上：原样返回，不去改别处的同名事件', () {
       // 序号 1 的位置是「甲」，却要写「乙」——说明结构与序号已错位。
@@ -404,6 +414,61 @@ void main() {
       expect(out.contains('乙（改）'), isTrue);
       expect(out.contains('新概要'), isTrue);
       expect(out.contains('甲的概要'), isTrue);
+    });
+  });
+
+  group('renumberOutlineEvents：保存前按最终顺序重排', () {
+    test('大事件全篇连续，小事件在每个大事件内部从 1 重新开始', () {
+      final garbled = [
+        '══ 大事件7：甲 ══',
+        '甲的概要',
+        '',
+        '○ 小事件6：乙',
+        '乙的概要',
+        '',
+        '○ 小事件9：丙',
+        '丙的概要',
+        '',
+        '══ 大事件4：丁 ══',
+        '丁的概要',
+        '',
+        '○ 小事件5：戊',
+        '戊的概要',
+      ].join('\n');
+
+      final out = renumberOutlineEvents(garbled);
+      final lines = out.split('\n');
+      expect(lines[0], '══ 大事件1：甲 ══');
+      expect(lines[3], '○ 小事件1：乙');
+      expect(lines[6], '○ 小事件2：丙');
+      expect(lines[9], '══ 大事件2：丁 ══');
+      expect(lines[12], '○ 小事件1：戊');
+      // 只改编号：标题、概要、空行原样保留
+      expect(lines[1], '甲的概要');
+      expect(lines[10], '丁的概要');
+    });
+
+    test('编号已经正确时原样返回（幂等，不反复改格式）', () {
+      final content = [
+        '══ 大事件1：甲 ══',
+        '甲的概要',
+        '',
+        '○ 小事件1：乙',
+        '乙的概要',
+      ].join('\n');
+      expect(renumberOutlineEvents(content), same(content));
+    });
+
+    test('保留缩进 / markdown / ══ 装饰，只替换编号', () {
+      final content = [
+        '  ## ══ 大事件3：甲 ══',
+        '  甲的概要',
+        '  - 小事件8：乙',
+        '  乙的概要',
+      ].join('\n');
+      final out = renumberOutlineEvents(content);
+      expect(out.contains('  ## ══ 大事件1：甲 ══'), isTrue);
+      expect(out.contains('  - 小事件1：乙'), isTrue);
     });
   });
 }

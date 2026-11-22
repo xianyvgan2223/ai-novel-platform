@@ -84,7 +84,7 @@ class OutlineSpeechSettings {
   /// 朗读模式
   final OutlineListenMode mode;
 
-  /// DeepSeek TTS 音色：stella（女声）/ tide（男声）
+  /// 旧版 DeepSeek TTS 音色字段；在线音色已移除，保留只为兼容旧设置数据。
   final String ttsVoice;
 
   /// 朗读事件范围（全部 / 只听大事件 / 只听小事件）

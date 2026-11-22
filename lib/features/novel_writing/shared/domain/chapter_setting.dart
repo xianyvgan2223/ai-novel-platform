@@ -10,6 +10,9 @@ class ChapterSetting {
   final int chapterMinWords; // 单章最少字数（默认 2000）
   final int chapterMaxWords; // 单章最多字数（默认 3000）
 
+  /// 事件重构：先只生成大事件，暂停供用户修改，再生成小事件（默认关闭）。
+  final bool restructurePauseAfterMajors;
+
   const ChapterSetting({
     this.temperature = 0.8,
     this.maxTokens = 4096,
@@ -20,6 +23,7 @@ class ChapterSetting {
     this.enableStoryState = true,
     this.chapterMinWords = 2000,
     this.chapterMaxWords = 3000,
+    this.restructurePauseAfterMajors = false,
   });
 
   Map<String, dynamic> toMap() => {
@@ -32,6 +36,7 @@ class ChapterSetting {
     'enable_story_state': enableStoryState ? 1 : 0,
     'chapter_min_words': chapterMinWords,
     'chapter_max_words': chapterMaxWords,
+    'restructure_pause_after_majors': restructurePauseAfterMajors ? 1 : 0,
   };
 
   factory ChapterSetting.fromMap(Map<String, dynamic> map) => ChapterSetting(
@@ -46,6 +51,8 @@ class ChapterSetting {
     enableStoryState: (map['enable_story_state'] as int?) == 1,
     chapterMinWords: map['chapter_min_words'] as int? ?? 2000,
     chapterMaxWords: map['chapter_max_words'] as int? ?? 3000,
+    restructurePauseAfterMajors:
+        (map['restructure_pause_after_majors'] as int?) == 1,
   );
 
   /// 只接受 DeepSeek 支持的思考深度，旧库/异常值回落到 high。
@@ -65,6 +72,7 @@ class ChapterSetting {
     bool? enableStoryState,
     int? chapterMinWords,
     int? chapterMaxWords,
+    bool? restructurePauseAfterMajors,
   }) => ChapterSetting(
     temperature: temperature ?? this.temperature,
     maxTokens: maxTokens ?? this.maxTokens,
@@ -75,5 +83,7 @@ class ChapterSetting {
     enableStoryState: enableStoryState ?? this.enableStoryState,
     chapterMinWords: chapterMinWords ?? this.chapterMinWords,
     chapterMaxWords: chapterMaxWords ?? this.chapterMaxWords,
+    restructurePauseAfterMajors:
+        restructurePauseAfterMajors ?? this.restructurePauseAfterMajors,
   );
 }

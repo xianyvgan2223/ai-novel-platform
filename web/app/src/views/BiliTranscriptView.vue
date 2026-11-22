@@ -1,6 +1,6 @@
 <script setup lang="ts">
 defineOptions({ name: 'BiliTranscriptView' });
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onActivated, onMounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   CopyDocument, Delete, Download, Edit, Folder, FolderAdd, Link, Rank, Refresh, Setting, VideoPlay, VideoPause,
@@ -22,6 +22,26 @@ const input = ref('');
 const resolving = ref(false);
 const video = ref<BiliVideoInfo | null>(null);
 const pageIndex = ref(0);
+const PAGE_LIST_SIZE = 9;
+const pageListPage = ref(1);
+const pageListCount = computed(() =>
+  Math.max(1, Math.ceil((video.value?.pages.length ?? 0) / PAGE_LIST_SIZE)),
+);
+const pagedPages = computed(() => {
+  const pages = video.value?.pages ?? [];
+  const start = (pageListPage.value - 1) * PAGE_LIST_SIZE;
+  return pages.slice(start, start + PAGE_LIST_SIZE).map((page, offset) => ({
+    page,
+    index: start + offset,
+  }));
+});
+const pageRangeLabel = computed(() => {
+  const pages = video.value?.pages ?? [];
+  if (!pages.length) return '';
+  const start = (pageListPage.value - 1) * PAGE_LIST_SIZE + 1;
+  const end = Math.min(pages.length, pageListPage.value * PAGE_LIST_SIZE);
+  return `P${start}-${end} / ${pages.length}`;
+});
 const subtitles = ref<BiliSubtitle[]>([]);
 const loadingSubtitles = ref(false);
 const selectedLan = ref('');
@@ -48,6 +68,7 @@ async function resolveVideo() {
     const info = await api.bili.resolve(input.value.trim());
     video.value = info;
     pageIndex.value = 0;
+    pageListPage.value = 1;
     subtitles.value = info.subtitles;
     selectedLan.value = info.subtitles[0]?.lan ?? '';
   } catch (err) {
@@ -107,6 +128,8 @@ const dragOverFolderId = ref<string | null | undefined>(undefined);
 /* ── AI 总结结果预览 ── */
 const summaryViewer = ref(false);
 const summaryDetail = ref<BiliTranscriptDetail | null>(null);
+const transcriptViewer = ref(false);
+const transcriptDetail = ref<BiliTranscriptDetail | null>(null);
 const biliSettingsVisible = ref(false);
 
 function kindOf(item: BiliTranscriptSummary): 'transcript' | 'summary' {
@@ -343,6 +366,7 @@ async function openSummary(item: BiliTranscriptSummary): Promise<void> {
 }
 
 async function onSummarySaved(record: BiliTranscriptDetail): Promise<void> {
+  transcriptViewer.value = false;
   await Promise.all([loadTranscripts(), loadFolders()]);
   kindFilter.value = 'summary';
   activeFolderId.value = 'all';
@@ -388,20 +412,30 @@ async function openTranscript(item: BiliTranscriptSummary) {
   if (transcriptBusyId.value) return;
   transcriptBusyId.value = item.id;
   try {
-    const detail = await api.bili.transcript(item.id);
-    result.value = String(detail.text ?? '');
-    doneInfo.value = {
-      source: detail.source === 'asr' ? 'asr' : 'subtitle',
-      chars: Number(detail.chars ?? 0),
-    };
-    viewingTranscriptId.value = detail.id;
-    viewingTitle.value = detail.title || item.title || '';
-    summaryViewer.value = false;
+    transcriptDetail.value = await api.bili.transcript(item.id);
+    transcriptViewer.value = true;
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : String(err));
   } finally {
     transcriptBusyId.value = '';
   }
+}
+
+async function copyViewerTranscript(): Promise<void> {
+  const text = transcriptDetail.value?.text ?? '';
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    ElMessage.success('已复制文稿全文');
+  } catch {
+    ElMessage.warning('浏览器没有允许复制，请手动选中文本');
+  }
+}
+
+function downloadViewerTranscript(): void {
+  const detail = transcriptDetail.value;
+  if (!detail) return;
+  saveTextFile(detail.title || 'bilibili-转写', detail.text || '');
 }
 
 async function deleteTranscript(item: BiliTranscriptSummary) {
@@ -427,6 +461,10 @@ async function deleteTranscript(item: BiliTranscriptSummary) {
     if (summaryDetail.value?.id === item.id) {
       summaryViewer.value = false;
       summaryDetail.value = null;
+    }
+    if (transcriptDetail.value?.id === item.id) {
+      transcriptViewer.value = false;
+      transcriptDetail.value = null;
     }
     ElMessage.success('已删除文稿');
   } catch (err) {
@@ -457,6 +495,20 @@ async function downloadTranscript(item: BiliTranscriptSummary) {
 
 let controller: AbortController | null = null;
 const resultBox = ref<HTMLElement | null>(null);
+const resultAutoFollow = ref(true);
+
+/** 用户往上翻时暂停自动跟随，回到底部附近后恢复 */
+function onResultScroll(): void {
+  const box = resultBox.value;
+  if (!box) return;
+  resultAutoFollow.value = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+}
+
+function followResult(): void {
+  resultAutoFollow.value = true;
+  const box = resultBox.value;
+  if (box) box.scrollTop = box.scrollHeight;
+}
 
 const resultChars = computed(() => result.value.length);
 const sourceLabel = computed(() => {
@@ -474,10 +526,15 @@ const noSubtitleHint = computed(() => {
 });
 
 watch(result, async () => {
-  // 提取中实时跟随到底部；回看历史记录时回到开头
+  // 提取中只在用户位于底部附近时跟随；回看历史记录时回到开头
   await nextTick();
   const box = resultBox.value;
-  if (box) box.scrollTop = extracting.value ? box.scrollHeight : 0;
+  if (!box) return;
+  if (extracting.value) {
+    if (resultAutoFollow.value) box.scrollTop = box.scrollHeight;
+  } else {
+    box.scrollTop = 0;
+  }
 });
 
 async function extract() {
@@ -492,6 +549,7 @@ async function extract() {
   stageLabel.value = '';
   percent.value = null;
   progressText.value = '';
+  resultAutoFollow.value = true;
   extracting.value = true;
   controller = new AbortController();
 
@@ -636,6 +694,13 @@ onMounted(() => {
   void loadFolders();
   void loadBiliSummarySettings();
 });
+
+// KeepAlive 切回来时刷新文稿列表：否则新提取 / 别处保存的文稿不会出现
+onActivated(() => {
+  void loadTranscripts();
+  void loadFolders();
+  void loadBiliSummarySettings();
+});
 </script>
 
 <template>
@@ -692,16 +757,35 @@ onMounted(() => {
               <div class="field-label">分P（{{ video.pages.length }} 个）</div>
               <div class="chips page-chips">
                 <button
-                  v-for="(page, index) in video.pages"
-                  :key="page.cid"
+                  v-for="item in pagedPages"
+                  :key="item.page.cid"
                   type="button"
                   class="chip"
-                  :class="{ on: index === pageIndex }"
+                  :class="{ on: item.index === pageIndex }"
                   :disabled="extracting"
-                  :title="page.part"
-                  @click="selectPage(index)"
+                  :title="item.page.part"
+                  @click="selectPage(item.index)"
                 >
-                  P{{ page.page }} {{ page.part || '未命名' }}
+                  P{{ item.page.page }} {{ item.page.part || '未命名' }}
+                </button>
+              </div>
+              <div v-if="pageListCount > 1" class="page-pager">
+                <button
+                  type="button"
+                  class="page-step"
+                  :disabled="pageListPage <= 1"
+                  @click="pageListPage = Math.max(1, pageListPage - 1)"
+                >
+                  ‹
+                </button>
+                <span>{{ pageRangeLabel }}</span>
+                <button
+                  type="button"
+                  class="page-step"
+                  :disabled="pageListPage >= pageListCount"
+                  @click="pageListPage = Math.min(pageListCount, pageListPage + 1)"
+                >
+                  ›
                 </button>
               </div>
             </template>
@@ -772,11 +856,15 @@ onMounted(() => {
           <div class="progress-text">{{ progressText || stageLabel }}</div>
         </div>
 
-        <div ref="resultBox" class="result-body">
+        <div ref="resultBox" class="result-body" @scroll="onResultScroll">
           <div v-if="!result && !extracting" class="empty-hint">
             提取结果会显示在这里，边生成边更新。
           </div>
           <div v-else class="result-text">{{ result }}<span v-if="extracting" class="caret" /></div>
+        </div>
+
+        <div v-if="extracting && !resultAutoFollow" class="follow-row">
+          <button type="button" @click="followResult">↓ 回到底部跟随</button>
         </div>
 
         <div v-if="result && !extracting" class="card-foot">
@@ -990,6 +1078,29 @@ onMounted(() => {
       </div>
     </section>
 
+    <!-- 已保存原文稿预览：独立文本框，不占用当前 B站文字稿结果区 -->
+    <el-drawer v-model="transcriptViewer" :title="transcriptDetail?.title || '原文稿'" size="860px">
+      <template v-if="transcriptDetail">
+        <div class="viewer-meta">
+          <span>{{ transcriptDetail.source === 'asr' ? '本地转写' : '官方字幕' }}</span>
+          <span v-if="transcriptDetail.part"> · {{ transcriptDetail.part }}</span>
+          <span> · {{ transcriptDetail.chars }} 字</span>
+          <span> · {{ formatTime(transcriptDetail.createdAt) }}</span>
+        </div>
+        <pre class="viewer-text">{{ transcriptDetail.text || '' }}</pre>
+        <BiliAiSummary
+          :transcript-id="transcriptDetail.id"
+          :title="transcriptDetail.title || ''"
+          @saved="onSummarySaved"
+        />
+      </template>
+      <template #footer>
+        <el-button :icon="CopyDocument" @click="copyViewerTranscript">复制全文</el-button>
+        <el-button :icon="Download" @click="downloadViewerTranscript">下载 txt</el-button>
+        <el-button type="primary" @click="transcriptViewer = false">关闭</el-button>
+      </template>
+    </el-drawer>
+
     <!-- B站 AI 总结设置 -->
     <BiliSummarySettingsDrawer v-model="biliSettingsVisible" />
 
@@ -1023,9 +1134,11 @@ onMounted(() => {
   display: grid;
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
   gap: 18px;
-  align-items: start;
+  align-items: stretch;
   margin-bottom: 18px;
 }
+
+.bili-grid > .card { height: 100%; }
 
 @media (max-width: 1100px) {
   .bili-grid { grid-template-columns: minmax(0, 1fr); }
@@ -1124,6 +1237,30 @@ onMounted(() => {
   white-space: nowrap;
 }
 
+.page-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 9px;
+  font-size: 10.5px;
+  color: var(--ink-3);
+}
+
+.page-step {
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-card);
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.page-step:disabled { opacity: 0.35; cursor: not-allowed; }
+
 .ai-tag {
   margin-left: 5px;
   padding: 0 5px;
@@ -1185,6 +1322,27 @@ onMounted(() => {
   font-family: 'Source Han Serif SC', 'Songti SC', 'STSong', serif;
   font-size: 15px;
   line-height: 1.95;
+  color: var(--ink-1);
+}
+
+.follow-row {
+  display: flex;
+  justify-content: center;
+  padding: 0 0 10px;
+}
+
+.follow-row button {
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg-card);
+  color: var(--ink-3);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.follow-row button:hover {
+  border-color: var(--line-strong);
   color: var(--ink-1);
 }
 
@@ -1513,6 +1671,28 @@ onMounted(() => {
   margin-bottom: 14px;
   font-size: 11.5px;
   color: var(--ink-3);
+}
+
+.viewer-meta {
+  margin-bottom: 12px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.viewer-text {
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg-soft);
+  font-family: 'Source Han Serif SC', 'Songti SC', 'STSong', serif;
+  font-size: 14px;
+  line-height: 1.95;
+  color: var(--ink-1);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .summary-content {

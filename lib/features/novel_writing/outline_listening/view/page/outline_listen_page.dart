@@ -840,6 +840,36 @@ class _OutlineListenPageState extends State<OutlineListenPage> {
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
+              if (!_controller.engineAvailable) ...[
+                TextButton(
+                  onPressed: () =>
+                      unawaited(_controller.openVoiceEngineStore()),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    minimumSize: Size.zero,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  child: const Text('去商店装引擎', style: TextStyle(fontSize: 12)),
+                ),
+                TextButton(
+                  onPressed: () => unawaited(_controller.openTtsSettings()),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    minimumSize: Size.zero,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  child: const Text('去系统设置', style: TextStyle(fontSize: 12)),
+                ),
+              ] else if (_controller.engineStatus?.zhState == 'missing_data')
+                TextButton(
+                  onPressed: () => unawaited(_controller.openTtsSettings()),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    minimumSize: Size.zero,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  child: const Text('去系统设置', style: TextStyle(fontSize: 12)),
+                ),
               TextButton(
                 onPressed: _retryPlay,
                 style: TextButton.styleFrom(
@@ -866,6 +896,9 @@ class _OutlineListenPageState extends State<OutlineListenPage> {
   /// 必须先在手机商店里装一个引擎 App。
   Widget _buildEngineHintBar() {
     final ink = _p.isDark ? _p.warning : _p.warning;
+    final status = _controller.engineStatus;
+    final noEngine = status != null && !status.hasEngine;
+    final missingData = status?.zhState == 'missing_data';
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
@@ -887,6 +920,32 @@ class _OutlineListenPageState extends State<OutlineListenPage> {
               ),
             ],
           ),
+          if (noEngine || missingData)
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (noEngine)
+                  TextButton(
+                    onPressed: () =>
+                        unawaited(_controller.openVoiceEngineStore()),
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      minimumSize: Size.zero,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    child: const Text('去商店装引擎', style: TextStyle(fontSize: 12)),
+                  ),
+                TextButton(
+                  onPressed: () => unawaited(_controller.openTtsSettings()),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    minimumSize: Size.zero,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  child: const Text('去系统设置', style: TextStyle(fontSize: 12)),
+                ),
+              ],
+            ),
         ],
       ),
     );
@@ -1613,7 +1672,7 @@ class _SpeechSettingsSheetState extends State<_SpeechSettingsSheet> {
               Text(
                 widget.controller.usingBuiltinVoice
                     ? '当前使用 App 内置离线语音（系统没有可用 TTS 引擎）'
-                    : '可选 DeepSeek 官方音色，也可切回手机系统 TTS 引擎；语速支持到 4x。',
+                    : '可用手机系统 TTS 引擎；系统没有可用引擎时会自动使用 App 自带离线模型；语速支持到 4x。',
                 style: TextStyle(fontSize: 11, color: _p.textTertiary),
               ),
               const SizedBox(height: 14),

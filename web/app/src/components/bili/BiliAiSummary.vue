@@ -17,6 +17,10 @@ const emit = defineEmits<{ saved: [BiliTranscriptDetail] }>();
 interface AiTurn {
   role: 'user' | 'assistant';
   content: string;
+  /** 模型返回的 reasoning_content；生成时展开，结束后收起 */
+  thinking?: string;
+  thinkingOpen?: boolean;
+  thinkingCollapseScheduled?: boolean;
   streaming?: boolean;
   error?: string;
   saved?: boolean;
@@ -27,6 +31,7 @@ const prompt = ref('');
 const streaming = ref(false);
 const controller = ref<AbortController | null>(null);
 const chatBox = ref<HTMLElement | null>(null);
+const autoFollow = ref(true);
 
 const suggestions = [
   '用 5 条要点总结这篇文稿的核心观点',
@@ -37,22 +42,42 @@ const suggestions = [
 
 const canSend = computed(() => Boolean(props.transcriptId) && Boolean(prompt.value.trim()) && !streaming.value);
 
-function scrollChat(): void {
+function scrollChat(force = false): void {
+  if (!force && !autoFollow.value) return;
   void nextTick(() => {
     const box = chatBox.value;
     if (box) box.scrollTop = box.scrollHeight;
   });
 }
 
-function reset(): void {
+/** 用户往上翻时暂停跟随；回到底部附近后恢复 */
+function onChatScroll(): void {
+  const box = chatBox.value;
+  if (!box) return;
+  autoFollow.value = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+}
+
+function resetChat(): void {
   controller.value?.abort();
   controller.value = null;
   streaming.value = false;
   turns.value = [];
   prompt.value = '';
+  autoFollow.value = true;
 }
 
-watch(() => props.transcriptId, reset);
+/** 生成结束后稍等再收起，避免快模型时气泡刚出现就消失；用户仍可点击展开。 */
+function collapseThinkingSoon(turn: AiTurn): void {
+  if (!turn.thinking || turn.thinkingCollapseScheduled) return;
+  turn.thinkingCollapseScheduled = true;
+  // 快模型可能在思考事件到达的同一帧就结束：先强制展开一帧，再延时收起
+  turn.thinkingOpen = true;
+  window.setTimeout(() => {
+    turn.thinkingOpen = false;
+  }, 1100);
+}
+
+watch(() => props.transcriptId, resetChat);
 
 async function ask(text?: string): Promise<void> {
   if (streaming.value) return;
@@ -64,12 +89,14 @@ async function ask(text?: string): Promise<void> {
   if (!question) return;
 
   turns.value.push({ role: 'user', content: question });
-  const answer: AiTurn = { role: 'assistant', content: '', streaming: true };
-  turns.value.push(answer);
+  turns.value.push({ role: 'assistant', content: '', thinking: '', thinkingOpen: false, streaming: true });
+  // 必须拿数组里的响应式代理：直接改 push 进去的原始对象不会触发渲染
+  const answer = turns.value[turns.value.length - 1];
   prompt.value = '';
   streaming.value = true;
+  autoFollow.value = true;
   controller.value = new AbortController();
-  scrollChat();
+  scrollChat(true);
 
   const history = turns.value
     .filter((turn) => !turn.streaming && turn.content.trim())
@@ -83,6 +110,12 @@ async function ask(text?: string): Promise<void> {
       {
         onEvent: (event) => {
           if (event.type === 'done') finished = true;
+          if (event.type === 'thinking' && event.text) {
+            const first = !answer.thinking;
+            answer.thinking = (answer.thinking ?? '') + String(event.text);
+            if (first) answer.thinkingOpen = true;
+            scrollChat();
+          }
         },
         onDelta: (delta) => {
           answer.content += delta;
@@ -90,6 +123,7 @@ async function ask(text?: string): Promise<void> {
         },
         onDone: () => {
           answer.streaming = false;
+          collapseThinkingSoon(answer);
           streaming.value = false;
           scrollChat();
         },
@@ -105,6 +139,7 @@ async function ask(text?: string): Promise<void> {
     }
   } finally {
     answer.streaming = false;
+    collapseThinkingSoon(answer);
     streaming.value = false;
     controller.value = null;
     if (!finished && !answer.error && !answer.content) {
@@ -169,7 +204,10 @@ onUnmounted(() => controller.value?.abort());
   <section class="card ai-card">
     <div class="card-head">
       <h3>AI 总结</h3>
-      <span class="ai-meta">基于当前文字稿 · 支持多轮追问 · 结果单独保存</span>
+      <div class="ai-head-right">
+        <span class="ai-meta">基于当前文字稿 · 支持多轮追问 · 结果单独保存</span>
+        <el-button text size="small" :disabled="!turns.length && !streaming" @click="resetChat">新对话</el-button>
+      </div>
     </div>
 
     <div v-if="!transcriptId" class="ai-disabled">
@@ -177,7 +215,7 @@ onUnmounted(() => controller.value?.abort());
     </div>
 
     <template v-else>
-      <div ref="chatBox" class="ai-chat">
+      <div ref="chatBox" class="ai-chat" @scroll="onChatScroll">
         <div v-if="!turns.length" class="ai-empty">
           输入一个问题或总结要求，AI 只根据上面的文字稿回答；可以连续追问，最后把满意的结果保存到下方。
         </div>
@@ -187,6 +225,17 @@ onUnmounted(() => controller.value?.abort());
           <div class="ai-bubble">
             <template v-if="turn.role === 'user'">{{ turn.content }}</template>
             <template v-else>
+              <div v-if="turn.thinking" class="ai-thinking">
+                <button
+                  type="button"
+                  class="ai-thinking-head"
+                  @click="turn.thinkingOpen = !turn.thinkingOpen"
+                >
+                  <span>思考过程</span>
+                  <span class="ai-thinking-toggle">{{ turn.thinkingOpen ? '收起' : '展开' }}</span>
+                </button>
+                <div v-if="turn.thinkingOpen" class="ai-thinking-body">{{ turn.thinking }}</div>
+              </div>
               <RichText v-if="turn.content" :text="turn.content" />
               <span v-if="turn.streaming" class="caret" />
               <p v-if="turn.error" class="ai-error">{{ turn.error }}</p>
@@ -206,6 +255,10 @@ onUnmounted(() => controller.value?.abort());
             </template>
           </div>
         </div>
+      </div>
+
+      <div v-if="!autoFollow" class="ai-follow-row">
+        <button type="button" @click="scrollChat(true)">↓ 回到底部跟随</button>
       </div>
 
       <div class="ai-suggestions">
@@ -243,6 +296,76 @@ onUnmounted(() => controller.value?.abort());
 .ai-meta {
   font-size: 11px;
   color: var(--ink-4);
+}
+
+.ai-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ai-thinking {
+  margin-bottom: 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-soft);
+  overflow: hidden;
+}
+
+.ai-thinking-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ai-thinking-head:hover { color: var(--ink-1); }
+
+.ai-thinking-toggle {
+  font-size: 10px;
+  color: var(--ink-4);
+}
+
+.ai-thinking-body {
+  max-height: 220px;
+  overflow: auto;
+  margin: 0 8px 8px;
+  padding: 8px 9px;
+  border-radius: 6px;
+  background: var(--bg-card);
+  font-size: 11.5px;
+  line-height: 1.75;
+  color: var(--ink-3);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ai-follow-row {
+  display: flex;
+  justify-content: center;
+  padding: 0 20px 6px;
+}
+
+.ai-follow-row button {
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg-card);
+  color: var(--ink-3);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.ai-follow-row button:hover {
+  border-color: var(--line-strong);
+  color: var(--ink-1);
 }
 
 .ai-disabled {

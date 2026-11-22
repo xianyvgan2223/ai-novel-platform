@@ -147,6 +147,12 @@ class OutlineChapterDbHelper {
     required String eventType,
     required String eventTitle,
     required String eventSummary,
+    String content = '',
+    String status = 'pending',
+    String aiSummary = '',
+    String storyState = '',
+    String? createdAt,
+    String? updatedAt,
   }) async {
     final db = await database;
     final now = DateTime.now().toIso8601String();
@@ -156,12 +162,12 @@ class OutlineChapterDbHelper {
       'event_type': eventType,
       'event_title': eventTitle,
       'event_summary': eventSummary,
-      'content': '',
-      'status': 'pending',
-      'ai_summary': '',
-      'story_state': '',
-      'created_at': now,
-      'updated_at': now,
+      'content': content,
+      'status': status,
+      'ai_summary': aiSummary,
+      'story_state': storyState,
+      'created_at': createdAt ?? now,
+      'updated_at': updatedAt ?? now,
     });
   }
 

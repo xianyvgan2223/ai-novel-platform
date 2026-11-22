@@ -5,9 +5,11 @@ import '../../../shared/dialog_utils.dart';
 import '../../../shared/domain/outline_chapter.dart';
 import '../../../shared/domain/outline_record.dart';
 import '../../controller/outline_edit_controller.dart';
+import '../../controller/outline_restructure_controller.dart';
 import '../../model/outline_edit_draft.dart';
 import '../widget/event_type_tag.dart';
 import '../widget/outline_ai_chat_sheet.dart';
+import 'outline_restructure_page.dart';
 
 /// 卡片右上角「⋯」菜单里的操作（添加事件 / 删除事件 / AI 生成）。
 enum _DraftMenuAction { add, delete, ai }
@@ -55,6 +57,11 @@ class _OutlineEditPageState extends State<OutlineEditPage> {
   // 行 id 在保存后才补上，且删除时会重编序号，按行 id 记会串卡片。
   final Map<int, GlobalKey> _cardKeys = {};
 
+  /// 事件重构对话由编辑页持有：选完一轮回到编辑页、再次点「重构」时，
+  /// 对话仍然在；保存成功后由 [_save] 清掉。
+  OutlineRestructureController? _restructureCtrl;
+  bool _restructureApplied = false;
+
   @override
   void initState() {
     super.initState();
@@ -66,6 +73,7 @@ class _OutlineEditPageState extends State<OutlineEditPage> {
   @override
   void dispose() {
     _controller.dispose();
+    _restructureCtrl?.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -75,6 +83,7 @@ class _OutlineEditPageState extends State<OutlineEditPage> {
 
   /// 保存所有改动章节（只写标题与概要；增删事件一并落库）
   Future<void> _save({bool popAfter = false}) async {
+    if (_controller.saving) return;
     final count = await _controller.saveAll();
     if (!mounted) return;
     if (_controller.saveError.isNotEmpty) {
@@ -82,6 +91,12 @@ class _OutlineEditPageState extends State<OutlineEditPage> {
         context,
       ).showSnackBar(SnackBar(content: Text('保存失败：${_controller.saveError}')));
       return;
+    }
+    // 保存成功说明这次重构已经落库；对话的使命结束，下次进入是全新对话。
+    if (_restructureApplied) {
+      _restructureCtrl?.dispose();
+      _restructureCtrl = null;
+      _restructureApplied = false;
     }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -94,6 +109,9 @@ class _OutlineEditPageState extends State<OutlineEditPage> {
 
   /// 退出确认：有未保存修改时询问「保存并退出 / 不保存 / 取消」
   Future<void> _handleExit() async {
+    // 保存期间禁止退出：返回键 / 返回手势 / 左上角返回都走这里。
+    // 页面上的遮罩会说明原因，这里不再弹第二个提示。
+    if (_controller.saving) return;
     if (!_controller.hasUnsaved) {
       if (mounted) Navigator.of(context).pop();
       return;
@@ -136,6 +154,45 @@ class _OutlineEditPageState extends State<OutlineEditPage> {
         break;
       default:
         break;
+    }
+  }
+
+  /// 打开「事件重构」对话页。
+  ///
+  /// 选区在第一次进入时固定；之后再进入复用同一个对话控制器，消息不会丢。
+  Future<void> _openRestructure() async {
+    if (_controller.saving) return;
+    if (_controller.drafts.isEmpty) return;
+    var ctrl = _restructureCtrl;
+    if (ctrl == null) {
+      final built = OutlineRestructureController.buildScope(_controller);
+      if (built.scope == null) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(built.error),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+        return;
+      }
+      ctrl = OutlineRestructureController(
+        edit: _controller,
+        scope: built.scope!,
+      );
+      _restructureCtrl = ctrl;
+    }
+    final applied = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => OutlineRestructurePage(
+          editController: _controller,
+          controller: ctrl!,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (applied == true) {
+      setState(() => _restructureApplied = true);
     }
   }
 
@@ -446,16 +503,87 @@ class _OutlineEditPageState extends State<OutlineEditPage> {
             if (didPop) return;
             _handleExit();
           },
-          child: Scaffold(
-            backgroundColor: p.background,
-            appBar: _buildAppBar(),
-            bottomNavigationBar: _controller.drafts.isEmpty
-                ? null
-                : _buildBottomBar(),
-            body: _controller.drafts.isEmpty ? _buildEmptyBody() : _buildBody(),
+          child: Stack(
+            children: [
+              Scaffold(
+                backgroundColor: p.background,
+                appBar: _buildAppBar(),
+                bottomNavigationBar: _controller.drafts.isEmpty
+                    ? null
+                    : _buildBottomBar(),
+                body: _controller.drafts.isEmpty
+                    ? _buildEmptyBody()
+                    : _buildBody(),
+              ),
+              // 保存期间盖住整页：重排序号 / 写章节行 / 写大纲正文可能不是
+              // 一瞬间完成的，用户这时返回会把只写了一半的状态留在库里。
+              if (_controller.saving) _buildSavingOverlay(),
+            ],
           ),
         );
       },
+    );
+  }
+
+  /// 保存中的阻断提示：不可点穿、不可返回，明确告诉用户正在做什么。
+  Widget _buildSavingOverlay() {
+    final p = context.palette;
+    return Positioned.fill(
+      child: Stack(
+        children: [
+          ModalBarrier(
+            dismissible: false,
+            color: Colors.black.withValues(alpha: 0.28),
+          ),
+          Center(
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 36),
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+              decoration: BoxDecoration(
+                color: p.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: p.border),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.12),
+                    blurRadius: 18,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.4,
+                      color: p.accent,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    '正在保存，请勿退出…',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: p.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '正在重排事件序号并写入大纲',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 11, color: p.textTertiary),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -492,6 +620,29 @@ class _OutlineEditPageState extends State<OutlineEditPage> {
         onPressed: _handleExit,
       ),
       actions: [
+        // 事件重构：按当前选中的这一批事件整体重写，入口放在顶栏最左侧，
+        // 与单卡片的「AI 生成」区分开。
+        Tooltip(
+          message: '事件重构',
+          child: TextButton(
+            onPressed: (_controller.saving || _controller.drafts.isEmpty)
+                ? null
+                : _openRestructure,
+            style: TextButton.styleFrom(
+              minimumSize: Size.zero,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              visualDensity: VisualDensity.compact,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(
+              '重构',
+              style: TextStyle(
+                fontSize: 13,
+                color: _controller.saving ? p.textTertiary : p.accent,
+              ),
+            ),
+          ),
+        ),
         IconButton(
           icon: const Icon(Icons.undo, size: 20),
           color: p.accent,

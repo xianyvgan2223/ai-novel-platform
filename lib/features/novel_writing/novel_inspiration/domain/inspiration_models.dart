@@ -16,10 +16,11 @@ class InspirationSettings {
   /// 思考强度：none / low / high / max（仅开启思考时生效）
   final String reasoningEffort;
 
-  /// DeepSeek TTS 音色：stella / tide（旧字段，保留以兼容旧数据）
+  /// 旧版 DeepSeek TTS 音色字段；在线音色已移除，保留只为兼容旧库数据。
   final String ttsVoice;
 
-  /// 朗读引擎：auto（系统优先，本地兜底）/ builtin（本地离线）/ deepseek:stella / deepseek:tide
+  /// 朗读引擎：auto（系统优先，本地兜底）/ builtin（本地离线）。
+  /// 旧库里的 deepseek:* 会在设置页加载时迁回 auto。
   final String ttsEngineId;
 
   /// 朗读语速（0.75 ~ 4.0）

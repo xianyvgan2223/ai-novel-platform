@@ -57,7 +57,7 @@
               "name": "max_tokens",
               "type": "INTEGER",
               "notNull": true,
-              "default": "4096"
+              "default": "32768"
             },
             {
               "name": "stop",
@@ -362,7 +362,7 @@
               "name": "max_tokens",
               "type": "INTEGER",
               "notNull": true,
-              "default": "4096"
+              "default": "32768"
             },
             {
               "name": "model",
@@ -414,7 +414,7 @@
               "name": "max_tokens",
               "type": "INTEGER",
               "notNull": true,
-              "default": "4096"
+              "default": "32768"
             },
             {
               "name": "model",
@@ -466,7 +466,7 @@
               "name": "max_tokens",
               "type": "INTEGER",
               "notNull": true,
-              "default": "4096"
+              "default": "32768"
             },
             {
               "name": "model",
@@ -537,7 +537,7 @@
               "name": "max_tokens",
               "type": "INTEGER",
               "notNull": true,
-              "default": "4096"
+              "default": "32768"
             },
             {
               "name": "model",
@@ -1531,7 +1531,7 @@
               "name": "max_tokens",
               "type": "INTEGER",
               "notNull": true,
-              "default": "4096"
+              "default": "32768"
             },
             {
               "name": "system_prompt",
@@ -1607,7 +1607,7 @@
               "name": "max_tokens",
               "type": "INTEGER",
               "notNull": true,
-              "default": "4096"
+              "default": "32768"
             },
             {
               "name": "model",

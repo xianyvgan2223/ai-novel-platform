@@ -325,11 +325,7 @@ class _OutlineAiChatSheetState extends State<OutlineAiChatSheet> {
           padding: const EdgeInsets.fromLTRB(14, 3, 10, 3),
           child: Row(
             children: [
-              Icon(
-                icon,
-                size: 15,
-                color: value ? p.accent : p.textTertiary,
-              ),
+              Icon(icon, size: 15, color: value ? p.accent : p.textTertiary),
               const SizedBox(width: 6),
               Expanded(
                 child: Column(
@@ -385,11 +381,7 @@ class _OutlineAiChatSheetState extends State<OutlineAiChatSheet> {
           children: [
             Row(
               children: [
-                Icon(
-                  Icons.description_outlined,
-                  size: 13,
-                  color: p.accent,
-                ),
+                Icon(Icons.description_outlined, size: 13, color: p.accent),
                 const SizedBox(width: 4),
                 Text(
                   '当前大纲',
@@ -401,10 +393,7 @@ class _OutlineAiChatSheetState extends State<OutlineAiChatSheet> {
                 ),
                 const Spacer(),
                 if (draft.isDirty)
-                  Text(
-                    '未保存',
-                    style: TextStyle(fontSize: 10, color: p.warning),
-                  ),
+                  Text('未保存', style: TextStyle(fontSize: 10, color: p.warning)),
               ],
             ),
             const SizedBox(height: 6),
@@ -418,15 +407,11 @@ class _OutlineAiChatSheetState extends State<OutlineAiChatSheet> {
             ),
             const SizedBox(height: 4),
             Text(
-              summary.isEmpty
-                  ? '（暂无概要，可在下方告诉 AI 你想怎么写）'
-                  : summary,
+              summary.isEmpty ? '（暂无概要，可在下方告诉 AI 你想怎么写）' : summary,
               style: TextStyle(
                 fontSize: 12,
                 height: 1.6,
-                color: summary.isEmpty
-                    ? p.textTertiary
-                    : p.textSecondary,
+                color: summary.isEmpty ? p.textTertiary : p.textSecondary,
               ),
             ),
           ],
@@ -452,11 +437,7 @@ class _OutlineAiChatSheetState extends State<OutlineAiChatSheet> {
           Text(
             'AI 会读取小说设定、所属大事件与前后小事件大纲，只生成大纲，不改动正文',
             textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 11,
-              height: 1.5,
-              color: p.textTertiary,
-            ),
+            style: TextStyle(fontSize: 11, height: 1.5, color: p.textTertiary),
           ),
         ],
       ),
@@ -530,7 +511,8 @@ class _OutlineAiChatSheetState extends State<OutlineAiChatSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (msg.hasThinking) _ThinkingPanel(thinking: msg.thinking),
+            if (msg.hasThinking)
+              _ThinkingPanel(thinking: msg.thinking, streaming: msg.streaming),
             if (trimming.isEmpty && msg.streaming)
               Row(
                 children: [
@@ -546,14 +528,22 @@ class _OutlineAiChatSheetState extends State<OutlineAiChatSheet> {
                   ),
                 ],
               )
-            else
-              // 用 Text 而非 SelectableText：AI 输出往往很长，而 SelectableText
-              // 内部是一个完整的 EditableText（自带 FocusNode、TextEditingController
-              // 与 RenderEditable），长文本重新排版的代价明显更高——这块又恰好是
-              // 流式输出时每来一个分片都要重建的地方。需要整段复制时用气泡下方的
-              //「复制」按钮（_actionButton('复制', ...)）。
+            else if (msg.streaming)
+              // 流式生成期间用 Text：SelectableText 内部是一整套 EditableText
+              //（FocusNode / TextEditingController / RenderEditable），长文本每来
+              // 一个分片都重新排版，代价明显更高。生成结束后再换成 SelectableText，
+              // 让用户可以选中复制。
               Text(
-                msg.streaming ? '${msg.content}▍' : msg.content,
+                '${msg.content}▍',
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.6,
+                  color: p.bubbleAssistantText,
+                ),
+              )
+            else
+              SelectableText(
+                msg.content,
                 style: TextStyle(
                   fontSize: 13,
                   height: 1.6,
@@ -698,10 +688,7 @@ class _OutlineAiChatSheetState extends State<OutlineAiChatSheet> {
                 textInputAction: TextInputAction.newline,
                 decoration: InputDecoration(
                   hintText: '描述你的要求，例如：把本节概要改成主角初遇反派',
-                  hintStyle: TextStyle(
-                    fontSize: 12,
-                    color: p.textTertiary,
-                  ),
+                  hintStyle: TextStyle(fontSize: 12, color: p.textTertiary),
                   isDense: true,
                   contentPadding: const EdgeInsets.symmetric(
                     horizontal: 12,
@@ -724,10 +711,7 @@ class _OutlineAiChatSheetState extends State<OutlineAiChatSheet> {
             const SizedBox(width: 4),
             chatting
                 ? IconButton(
-                    icon: Icon(
-                      Icons.stop_circle_outlined,
-                      color: p.danger,
-                    ),
+                    icon: Icon(Icons.stop_circle_outlined, color: p.danger),
                     tooltip: '停止生成',
                     onPressed: controller.stopChat,
                   )
@@ -777,11 +761,14 @@ class _InsetSizedSheet extends StatelessWidget {
   }
 }
 
-/// AI 思考过程面板（默认折叠）：流式展示 reasoning_content
+/// AI 思考过程面板（默认折叠）：流式展示 reasoning_content。
+/// 生成期间用普通 [Text]（与正文一样避免逐帧重建 EditableText），
+/// 结束后换成 [SelectableText]，思考过程也能选中复制。
 class _ThinkingPanel extends StatefulWidget {
   final String thinking;
+  final bool streaming;
 
-  const _ThinkingPanel({required this.thinking});
+  const _ThinkingPanel({required this.thinking, required this.streaming});
 
   @override
   State<_ThinkingPanel> createState() => _ThinkingPanelState();
@@ -812,10 +799,7 @@ class _ThinkingPanelState extends State<_ThinkingPanel> {
                 const SizedBox(width: 2),
                 Text(
                   '思考过程（${widget.thinking.characters.length} 字）',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: p.textTertiary,
-                  ),
+                  style: TextStyle(fontSize: 11, color: p.textTertiary),
                 ),
               ],
             ),
@@ -830,14 +814,23 @@ class _ThinkingPanelState extends State<_ThinkingPanel> {
                 borderRadius: BorderRadius.circular(6),
                 border: Border.all(color: p.border),
               ),
-              child: Text(
-                widget.thinking,
-                style: TextStyle(
-                  fontSize: 11,
-                  height: 1.5,
-                  color: p.textSecondary,
-                ),
-              ),
+              child: widget.streaming
+                  ? Text(
+                      widget.thinking,
+                      style: TextStyle(
+                        fontSize: 11,
+                        height: 1.5,
+                        color: p.textSecondary,
+                      ),
+                    )
+                  : SelectableText(
+                      widget.thinking,
+                      style: TextStyle(
+                        fontSize: 11,
+                        height: 1.5,
+                        color: p.textSecondary,
+                      ),
+                    ),
             ),
         ],
       ),

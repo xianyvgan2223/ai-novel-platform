@@ -769,14 +769,14 @@ public class OutlineStageService {
 
     private static AiSettings jsonSettings(AiSettings settings, double temperature) {
         AiSettings effective = settings == null
-                ? new AiSettings("", temperature, 4096, null)
+                ? new AiSettings("", temperature, 32768, null)
                 : new AiSettings(settings.model(), temperature, settings.maxTokens(),
                         null, false, settings.reasoningEffort());
         return AiSettings.jsonOnly(effective);
     }
 
     private static AiSettings textSettings(AiSettings settings) {
-        if (settings == null) return new AiSettings("", 0.8, 4096, null);
+        if (settings == null) return new AiSettings("", 0.8, 32768, null);
         return new AiSettings(settings.model(), settings.temperature(), settings.maxTokens(),
                 null, false, settings.reasoningEffort());
     }

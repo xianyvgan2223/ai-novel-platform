@@ -49,7 +49,10 @@ class _InspirationSettingsPageState extends State<InspirationSettingsPage> {
     _enableThinking = s.enableThinking;
     _reasoningEffort = s.reasoningEffort;
     _ttsVoice = s.ttsVoice;
-    _ttsEngineId = s.ttsEngineId;
+    // DeepSeek 在线音色已移除；旧版本保存过的 deepseek:* 迁回系统默认。
+    _ttsEngineId = s.ttsEngineId.startsWith('deepseek:')
+        ? 'auto'
+        : s.ttsEngineId;
     _ttsRate = s.ttsRate.clamp(0.75, 4.0);
     _showScrollToBottom = s.showScrollToBottom;
     _concurrency = s.concurrency.clamp(1, 10);
@@ -211,7 +214,7 @@ class _InspirationSettingsPageState extends State<InspirationSettingsPage> {
               const SettingsSectionHeader(
                 icon: Icons.volume_up_rounded,
                 title: '朗读引擎',
-                subtitle: '系统 TTS、本地离线语音或 DeepSeek',
+                subtitle: '系统 TTS 或本地离线语音',
               ),
               SettingsCard(
                 children: [
@@ -221,7 +224,7 @@ class _InspirationSettingsPageState extends State<InspirationSettingsPage> {
                     value: _ttsEngineId,
                     help:
                         '跟随系统：优先调用手机 TTS，系统没有可用引擎时自动用 App 内置离线语音；'
-                        '内置离线：强制使用 App 自带模型；DeepSeek：使用官方在线语音。',
+                        '内置离线：强制使用 App 自带模型。',
                     options: const [
                       SettingsSelectOption(
                         'auto',
@@ -233,30 +236,14 @@ class _InspirationSettingsPageState extends State<InspirationSettingsPage> {
                         'App 内置离线语音',
                         shortLabel: '内置离线',
                       ),
-                      SettingsSelectOption(
-                        'deepseek:stella',
-                        'DeepSeek · 海星女声',
-                        shortLabel: 'DeepSeek 海星',
-                      ),
-                      SettingsSelectOption(
-                        'deepseek:tide',
-                        'DeepSeek · 暗潮男声',
-                        shortLabel: 'DeepSeek 暗潮',
-                      ),
                     ],
-                    onChanged: (v) => setState(() {
-                      _ttsEngineId = v;
-                      // 兼容旧字段：DeepSeek 音色同时写到 ttsVoice。
-                      if (v == 'deepseek:stella') _ttsVoice = 'stella';
-                      if (v == 'deepseek:tide') _ttsVoice = 'tide';
-                    }),
+                    onChanged: (v) => setState(() => _ttsEngineId = v),
                   ),
                   SettingsSelectRow(
                     key: const ValueKey('inspiration_tts_rate'),
                     label: '朗读语速',
                     value: _ttsRate.toString(),
-                    help:
-                        '0.75x ~ 4.0x。系统 TTS 使用系统语速；DeepSeek WAV 由原生播放层变速。',
+                    help: '0.75x ~ 4.0x。系统 TTS 使用系统语速；内置离线语音使用本地合成语速。',
                     options: const [
                       SettingsSelectOption('0.75', '0.75x'),
                       SettingsSelectOption('1.0', '1.0x'),
@@ -285,8 +272,7 @@ class _InspirationSettingsPageState extends State<InspirationSettingsPage> {
                     label: '显示「回到底部」',
                     subtitle: '只在没有到底时显示，到底自动隐藏',
                     initialValue: _showScrollToBottom,
-                    onChanged: (v) =>
-                        setState(() => _showScrollToBottom = v),
+                    onChanged: (v) => setState(() => _showScrollToBottom = v),
                   ),
                 ],
               ),

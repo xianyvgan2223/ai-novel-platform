@@ -30,6 +30,11 @@ class OutlineEditDraft {
   String savedTitle;
   String savedSummary;
 
+  /// 事件重构等批量操作已经把正文改掉、但数据库还没写时用：
+  /// 此时标题/概要的“保存基线”已经是新值，光比较文本会误判为未修改，
+  /// 保存时就不会写 DB。置 true 强制把它算作 dirty；保存成功后清掉。
+  bool forceDirty;
+
   /// 文本变更回调：由控制器注入，用于刷新页面（未保存标记、保存按钮状态）。
   /// 参数是**发生改动的那张卡片的局部 id**：回调是在新文本已经写进去之后
   /// 才来的，控制器要按这个 id 去上一份快照里取「改动前」的文本做撤销基线。
@@ -39,10 +44,11 @@ class OutlineEditDraft {
     this.chapter, {
     required this.localId,
     this.isNew = false,
-  })  : titleCtrl = TextEditingController(text: chapter.eventTitle),
-        summaryCtrl = TextEditingController(text: chapter.eventSummary),
-        savedTitle = chapter.eventTitle,
-        savedSummary = chapter.eventSummary {
+    this.forceDirty = false,
+  }) : titleCtrl = TextEditingController(text: chapter.eventTitle),
+       summaryCtrl = TextEditingController(text: chapter.eventSummary),
+       savedTitle = chapter.eventTitle,
+       savedSummary = chapter.eventSummary {
     titleCtrl.addListener(_notifyChanged);
     summaryCtrl.addListener(_notifyChanged);
   }
@@ -58,7 +64,8 @@ class OutlineEditDraft {
 
   String get summary => summaryCtrl.text.trim();
 
-  bool get isDirty => title != savedTitle || summary != savedSummary;
+  bool get isDirty =>
+      forceDirty || title != savedTitle || summary != savedSummary;
 
   /// 是否已写过正文（仅用于卡片上标注，本功能不改动正文）
   bool get hasContent => chapter.content.trim().isNotEmpty;
@@ -79,8 +86,14 @@ class OutlineEditDraft {
     required String summary,
     required String savedTitle,
     required String savedSummary,
+    bool forceDirty = false,
   }) {
-    final draft = OutlineEditDraft(chapter, localId: localId, isNew: isNew);
+    final draft = OutlineEditDraft(
+      chapter,
+      localId: localId,
+      isNew: isNew,
+      forceDirty: forceDirty,
+    );
     draft.titleCtrl.text = title;
     draft.summaryCtrl.text = summary;
     draft.savedTitle = savedTitle;
@@ -93,6 +106,7 @@ class OutlineEditDraft {
     savedTitle = title;
     savedSummary = summary;
     isNew = false;
+    forceDirty = false;
   }
 
   /// 增删事件后重编事件序号（只在内存里改，保存时统一落库）

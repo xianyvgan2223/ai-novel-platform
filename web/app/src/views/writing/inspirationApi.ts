@@ -109,7 +109,7 @@ export interface HistoryTurn {
 const DEFAULT_SETTINGS: InspirationSettings = {
   model: 'deepseek-flash',
   temperature: 0.8,
-  maxTokens: 4096,
+  maxTokens: 32768,
   systemPrompt: '',
   enableThinking: true,
   reasoningEffort: 'high',

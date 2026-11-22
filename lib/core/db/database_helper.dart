@@ -6,7 +6,7 @@ import 'package:path/path.dart' as p;
 
 class DatabaseHelper {
   static const _dbName = 'deepseek.db';
-  static const _dbVersion = 52;
+  static const _dbVersion = 53;
   static Database? _database;
 
   /// 单例入口，全局复用同一个数据库连接
@@ -245,7 +245,8 @@ class DatabaseHelper {
         reasoning_effort TEXT NOT NULL DEFAULT 'high',
         enable_story_state INTEGER NOT NULL DEFAULT 1,
         chapter_min_words INTEGER NOT NULL DEFAULT 2000,
-        chapter_max_words INTEGER NOT NULL DEFAULT 3000
+        chapter_max_words INTEGER NOT NULL DEFAULT 3000,
+        restructure_pause_after_majors INTEGER NOT NULL DEFAULT 0
       )
     ''');
     await db.insert('chapter_settings', {
@@ -259,6 +260,7 @@ class DatabaseHelper {
       'enable_story_state': 1,
       'chapter_min_words': 2000,
       'chapter_max_words': 3000,
+      'restructure_pause_after_majors': 0,
     });
 
     // ── outline_records 大纲生成记录表（小说模块） ──
@@ -1435,6 +1437,17 @@ class DatabaseHelper {
         await db.execute(
           'ALTER TABLE chapter_settings '
           "ADD COLUMN reasoning_effort TEXT NOT NULL DEFAULT 'high'",
+        );
+      }
+    }
+
+    // V52→V53：事件重构增加「大事件检查点」开关（默认关闭）。
+    if (oldVersion < 53) {
+      final cols = await db.rawQuery('PRAGMA table_info(chapter_settings)');
+      if (!cols.any((c) => c['name'] == 'restructure_pause_after_majors')) {
+        await db.execute(
+          'ALTER TABLE chapter_settings '
+          'ADD COLUMN restructure_pause_after_majors INTEGER NOT NULL DEFAULT 0',
         );
       }
     }
