@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import '../../../chat/application/ai_context_compactor.dart';
+import '../../../chat/application/ai_usage_tracker.dart';
+import '../../../chat/application/chat_context_budget.dart';
 import '../../shared/data/outline_chapter_db_helper.dart';
 import '../../shared/data/outline_record_db_helper.dart';
 import '../../shared/domain/outline_chapter.dart';
@@ -185,6 +188,11 @@ class OutlineEditController extends ChangeNotifier {
   final List<OutlineEditChatMessage> messages = [];
   bool chatting = false;
   String chatError = '';
+
+  /// 上下文 / 缓存命中 / 压缩状态；由 AI 面板的用量条直接读取。
+  final AiUsageTracker usage = AiUsageTracker();
+  String _chatSummary = '';
+  int _chatSummaryCount = 0;
 
   /// AI 生成时额外注入「同批勾选的其他事件」：AI 面板上的开关，默认关闭
   /// （关闭时提示词与历史版本完全一致）
@@ -1252,7 +1260,7 @@ class OutlineEditController extends ChangeNotifier {
   /// 发送一条对话：把「AI 生成」目标章节的大纲上下文交给模型，流式返回大纲文本
   Future<void> sendChat(String input) async {
     final text = input.trim();
-    if (text.isEmpty || chatting) return;
+    if (text.isEmpty || chatting || usage.isCompacting) return;
     final draft = aiTargetDraft;
     if (draft == null) {
       chatError = '没有可编辑的小事件';
@@ -1267,36 +1275,6 @@ class OutlineEditController extends ChangeNotifier {
       return;
     }
 
-    final userMsg = OutlineEditChatMessage.user(text);
-    final assistant = OutlineEditChatMessage.assistant()..streaming = true;
-    messages.add(userMsg);
-    messages.add(assistant);
-    final int seq = ++_chatSeq;
-    chatting = true;
-    chatError = '';
-    _cancelled = false;
-    _cancelToken = CancelToken();
-    _safeNotify();
-
-    final requestMessages = service.buildChatMessages(
-      outline: outline,
-      eventTitle: draft.title,
-      eventSummary: draft.summary,
-      isMajor: draft.isMajor,
-      userInput: text,
-      // 历史不含刚插入的占位助手消息
-      history: messages.sublist(0, messages.length - 1),
-      parentMajor: _parentMajorText(draft),
-      priorMajors: aiPriorMajorsText,
-      // 开关打开时把后面那个大事件整段交给 AI（它若已在前两条里就不重复）
-      nextMajor: aiNextMajorText,
-      // 开关打开时把「同批勾选的其他事件」也交给 AI（已注入的前后事件不重复）
-      selectedEvents: aiSelectedEventsText,
-      prevEvents: _adjacentText(draft, forward: false),
-      nextEvents: _adjacentText(draft, forward: true),
-      storyState: _storyStateText(draft),
-      foreshadows: foreshadows,
-    );
     final apiParams = <String, dynamic>{
       'model': settings.chapterSetting.model,
       'temperature': settings.chapterSetting.temperature,
@@ -1309,6 +1287,81 @@ class OutlineEditController extends ChangeNotifier {
         'reasoning_effort': settings.chapterSetting.reasoningEffort,
     };
 
+    // 与聊天页一致：接近上下文窗口时先把最旧的一段压成检查点。
+    usage.setCompacting(true);
+    _safeNotify();
+    final compacted = await compactAiHistory(
+      history: [
+        for (final m in messages.skip(
+          _chatSummaryCount.clamp(0, messages.length),
+        ))
+          AiChatTurn(isUser: m.isUser, content: m.content),
+      ],
+      existingSummary: _chatSummary,
+      maxTokens: settings.chapterSetting.maxTokens,
+      window: ChatContextBudget.defaultWindow,
+      complete: (msgs) => service.chatOnce(
+        apiKey: settings.apiKey,
+        apiParams: apiParams,
+        messages: msgs,
+      ),
+    );
+    if (_disposed) return;
+    usage.setCompacting(false);
+    if (compacted.compactedCount > 0) {
+      _chatSummary = compacted.summary;
+      _chatSummaryCount = (_chatSummaryCount + compacted.compactedCount).clamp(
+        0,
+        messages.length,
+      );
+      usage.markCompacted(compacted.compactedCount);
+    }
+
+    final userMsg = OutlineEditChatMessage.user(text);
+    final assistant = OutlineEditChatMessage.assistant()..streaming = true;
+    messages.add(userMsg);
+    messages.add(assistant);
+    final int seq = ++_chatSeq;
+    chatting = true;
+    chatError = '';
+    _cancelled = false;
+    _cancelToken = CancelToken();
+    _safeNotify();
+
+    final historyStart = _chatSummaryCount.clamp(0, messages.length);
+    final historyEnd = (messages.length - 2).clamp(
+      historyStart,
+      messages.length,
+    );
+    final requestMessages = service.buildChatMessages(
+      outline: outline,
+      eventTitle: draft.title,
+      eventSummary: draft.summary,
+      isMajor: draft.isMajor,
+      userInput: text,
+      // 历史只取检查点之后的旧消息；当前用户消息由 userInput 注入，避免重复。
+      history: messages.sublist(historyStart, historyEnd),
+      parentMajor: _parentMajorText(draft),
+      priorMajors: aiPriorMajorsText,
+      // 开关打开时把后面那个大事件整段交给 AI（它若已在前两条里就不重复）
+      nextMajor: aiNextMajorText,
+      // 开关打开时把「同批勾选的其他事件」也交给 AI（已注入的前后事件不重复）
+      selectedEvents: aiSelectedEventsText,
+      prevEvents: _adjacentText(draft, forward: false),
+      nextEvents: _adjacentText(draft, forward: true),
+      storyState: _storyStateText(draft),
+      foreshadows: foreshadows,
+      summary: _chatSummary,
+    );
+    usage.beginRequest(
+      estimatedTokens: requestMessages.fold<int>(
+        0,
+        (sum, m) => sum + estimateMessageTokens(m['content'] as String?),
+      ),
+      window: ChatContextBudget.defaultWindow,
+    );
+    _safeNotify();
+
     try {
       await service.streamChat(
         apiKey: settings.apiKey,
@@ -1317,6 +1370,7 @@ class OutlineEditController extends ChangeNotifier {
         cancelToken: _cancelToken,
         onChunk: (chunk) {
           if (seq != _chatSeq) return;
+          usage.capture(chunk);
           final choices = chunk['choices'] as List?;
           if (choices == null || choices.isEmpty) return;
           final delta = choices[0]['delta'] as Map<String, dynamic>?;
@@ -1385,6 +1439,9 @@ class OutlineEditController extends ChangeNotifier {
     if (chatting) return;
     messages.clear();
     chatError = '';
+    _chatSummary = '';
+    _chatSummaryCount = 0;
+    usage.resetSession();
     _safeNotify();
   }
 

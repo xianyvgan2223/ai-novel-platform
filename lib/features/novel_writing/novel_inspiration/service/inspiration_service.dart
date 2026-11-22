@@ -97,12 +97,19 @@ class NovelInspirationPromptTemplate {
     List<InspirationOutlineEvent> events = const [],
     List<InspirationCharacterCard> cards = const [],
     List<String> deductionResults = const [],
+    String summary = '',
   }) {
     final buf = StringBuffer()
       ..writeln('你是作者的小说创作助手，正在和作者讨论这部小说。')
       ..writeln('你的任务是回答问题、讨论剧情 / 人物 / 设定、给建议；除非作者明确要求，不要续写正文。')
       ..writeln('回答要简洁、具体，直接回应作者的问题。')
       ..writeln('不要编造与已确立的设定、已采用的推演结果相矛盾的内容。');
+    if (summary.trim().isNotEmpty) {
+      buf
+        ..writeln('\n【更早对话的检查点】')
+        ..writeln('下面是更早轮次的压缩摘要，把它当作已确认的上下文，不要向用户复述：')
+        ..writeln(summary.trim());
+    }
     if (worldView.trim().isNotEmpty || theme.trim().isNotEmpty) {
       buf.writeln('\n【本作设定】');
       if (worldView.trim().isNotEmpty) {
@@ -158,6 +165,7 @@ class NovelInspirationPromptTemplate {
     List<String> deductionResults = const [],
     List<InspirationChatMessage> history = const [],
     required String userText,
+    String summary = '',
   }) {
     final messages = <Map<String, dynamic>>[
       {
@@ -169,6 +177,7 @@ class NovelInspirationPromptTemplate {
           events: events,
           cards: cards,
           deductionResults: deductionResults,
+          summary: summary,
         ),
       },
     ];
@@ -436,6 +445,7 @@ class NovelInspirationService {
     required void Function(String content) onContent,
     required void Function() onDone,
     required void Function(String error) onError,
+    void Function(Map<String, dynamic> chunk)? onChunk,
   }) async {
     await _apiService.streamChat(
       apiKey: apiKey,
@@ -443,6 +453,7 @@ class NovelInspirationService {
       messages: messages,
       cancelToken: cancelToken,
       onChunk: (chunk) {
+        onChunk?.call(chunk);
         final choices = chunk['choices'] as List?;
         if (choices == null || choices.isEmpty) return;
         final delta = choices[0]['delta'] as Map<String, dynamic>?;

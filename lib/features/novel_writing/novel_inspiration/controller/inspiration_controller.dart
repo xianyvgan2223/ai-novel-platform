@@ -9,6 +9,9 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../../../core/config/deepseek_models.dart';
+import '../../../chat/application/ai_context_compactor.dart';
+import '../../../chat/application/ai_usage_tracker.dart';
+import '../../../chat/application/chat_context_budget.dart';
 import '../data/inspiration_db_helper.dart';
 import '../../../chat/presentation/markdown_cleaner.dart';
 import '../domain/inspiration_models.dart';
@@ -41,6 +44,11 @@ class InspirationController extends ChangeNotifier {
   List<InspirationMessage> messages = [];
   List<InspirationCharacterCard> cards = [];
   List<InspirationChatMessage> chatMessages = [];
+
+  /// 对话模式的上下文用量 / 缓存 / 压缩状态（仅当前会话内存）。
+  final AiUsageTracker chatUsage = AiUsageTracker();
+  String _chatSummary = '';
+  int _chatSummaryCount = 0;
   InspirationSettings settings = const InspirationSettings();
 
   bool loading = true;
@@ -108,7 +116,14 @@ class InspirationController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  void _resetChatMetrics() {
+    _chatSummary = '';
+    _chatSummaryCount = 0;
+    chatUsage.resetSession();
+  }
+
   Future<void> _openSessionInternal(int id) async {
+    _resetChatMetrics();
     session = await _db.getSession(id);
     if (session == null) {
       messages = [];
@@ -139,6 +154,7 @@ class InspirationController extends ChangeNotifier {
   /// 新建灵感会话：立即落库（左侧历史里会出现，可长按删除）。
   Future<void> newSession() async {
     if (busy) return;
+    _resetChatMetrics();
     try {
       final now = DateTime.now().toIso8601String();
       final draft = InspirationSession(
@@ -163,6 +179,7 @@ class InspirationController extends ChangeNotifier {
 
   Future<void> deleteSession(int id) async {
     try {
+      _resetChatMetrics();
       await _db.deleteSession(id);
       sessions = await _db.listSessions();
       if (session?.id == id) {
@@ -487,10 +504,48 @@ class InspirationController extends ChangeNotifier {
   /// 对话模式：单 AI 流式对话，注入对话历史 + 已采用推演结果，不做并行推演。
   Future<void> sendChat(String instruction) async {
     final text = instruction.trim();
-    if (text.isEmpty || chatGenerating) return;
+    if (text.isEmpty || chatGenerating || chatUsage.isCompacting) return;
     try {
       final sessionId = await _ensureSession();
-      final history = List<InspirationChatMessage>.of(chatMessages);
+      final loaded = await _service.loadSettings();
+      settings = loaded.settings;
+      final apiParams = _directApiParams();
+
+      // 与聊天页一致：接近窗口上限时先把最旧的一段压成检查点。
+      chatUsage.setCompacting(true);
+      notifyListeners();
+      final compacted = await compactAiHistory(
+        history: [
+          for (final m in chatMessages.skip(
+            _chatSummaryCount.clamp(0, chatMessages.length),
+          ))
+            AiChatTurn(isUser: m.isUser, content: m.content),
+        ],
+        existingSummary: _chatSummary,
+        maxTokens: settings.maxTokens,
+        window: ChatContextBudget.defaultWindow,
+        complete: (msgs) => _service.complete(
+          apiKey: loaded.apiKey,
+          apiParams: {
+            'model': settings.model,
+            'temperature': 0.3,
+            'max_tokens': 2048,
+            'thinking': {'type': 'disabled'},
+          },
+          messages: msgs,
+        ),
+      );
+      chatUsage.setCompacting(false);
+      if (compacted.compactedCount > 0) {
+        _chatSummary = compacted.summary;
+        _chatSummaryCount = (_chatSummaryCount + compacted.compactedCount)
+            .clamp(0, chatMessages.length);
+        chatUsage.markCompacted(compacted.compactedCount);
+      }
+
+      final history = chatMessages.sublist(
+        _chatSummaryCount.clamp(0, chatMessages.length),
+      );
       final userId = await _db.insertChatMessage(
         sessionId: sessionId,
         role: 'user',
@@ -522,8 +577,6 @@ class InspirationController extends ChangeNotifier {
       _chatCancelToken = CancelToken();
       notifyListeners();
 
-      final loaded = await _service.loadSettings();
-      settings = loaded.settings;
       final payload = NovelInspirationPromptTemplate.buildChatMessages(
         settings: settings,
         worldView: session?.worldView ?? '',
@@ -533,13 +586,22 @@ class InspirationController extends ChangeNotifier {
         deductionResults: _deductionResults(),
         history: history,
         userText: text,
+        summary: _chatSummary,
+      );
+      chatUsage.beginRequest(
+        estimatedTokens: payload.fold<int>(
+          0,
+          (sum, m) => sum + estimateMessageTokens(m['content'] as String?),
+        ),
+        window: ChatContextBudget.defaultWindow,
       );
       final buffer = StringBuffer();
       await _service.stream(
         apiKey: loaded.apiKey,
-        apiParams: _directApiParams(),
+        apiParams: apiParams,
         messages: payload,
         cancelToken: _chatCancelToken,
+        onChunk: chatUsage.capture,
         onContent: (chunk) {
           buffer.write(chunk);
           chatStreamingText = buffer.toString();

@@ -4,7 +4,11 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../../../../core/network/api_service.dart';
+import '../../../../core/config/user_setting.dart';
 import '../../../../core/config/user_setting_service.dart';
+import '../../../chat/application/ai_context_compactor.dart';
+import '../../../chat/application/ai_usage_tracker.dart';
+import '../../../chat/application/chat_context_budget.dart';
 import '../model/character_sheet.dart';
 import '../model/dice.dart';
 import '../model/dm_response.dart';
@@ -25,6 +29,11 @@ class TrpgController extends ChangeNotifier {
 
   /// 待处理的判定请求（AI 返回 need_check 后，等待玩家掷骰）
   CheckInfo? _pendingCheck;
+
+  /// 上下文 / 缓存 / 压缩状态（跑团页用量条读取）。
+  final AiUsageTracker usage = AiUsageTracker();
+  String _summary = '';
+  int _summaryCount = 0;
 
   TrpgController({ApiService? apiService, TrpgAiService? aiService})
     : _aiService = aiService ?? TrpgAiService(apiService: apiService);
@@ -52,6 +61,9 @@ class TrpgController extends ChangeNotifier {
       _messages = await TrpgDbService.getMessages(id);
       _pendingCheck = null;
       _error = null;
+      _summary = '';
+      _summaryCount = 0;
+      usage.resetSession();
       await _loadApiKey();
     } catch (e) {
       _error = '加载战役失败: $e';
@@ -82,6 +94,9 @@ class TrpgController extends ChangeNotifier {
     _messages = [];
     _pendingCheck = null;
     _error = null;
+    _summary = '';
+    _summaryCount = 0;
+    usage.resetSession();
     await _loadApiKey();
     notifyListeners();
     return id;
@@ -244,12 +259,22 @@ class TrpgController extends ChangeNotifier {
     try {
       final settings = await UserSettingService.getSettings();
       final apiParams = settings.toApiParams();
+      await _compactHistory(settings);
+      final messages = _buildContextMessages();
+      usage.beginRequest(
+        estimatedTokens: messages.fold<int>(
+          0,
+          (sum, m) => sum + estimateMessageTokens(m['content'] as String?),
+        ),
+        window: ChatContextBudget.defaultWindow,
+      );
 
       final response = await _aiService.generate(
         apiKey: _apiKey!,
         apiParams: apiParams,
-        messages: _buildContextMessages(),
+        messages: messages,
         cancelToken: _cancelToken,
+        onUsage: usage.captureResponse,
       );
 
       // 追加 DM 叙事
@@ -295,18 +320,61 @@ class TrpgController extends ChangeNotifier {
     }
   }
 
+  Future<void> _compactHistory(UserSetting settings) async {
+    usage.setCompacting(true);
+    notifyListeners();
+    final compacted = await compactAiHistory(
+      history: [
+        for (final m in _messages.skip(
+          _summaryCount.clamp(0, _messages.length),
+        ))
+          AiChatTurn(isUser: m.isUser, content: m.content),
+      ],
+      existingSummary: _summary,
+      maxTokens: settings.maxTokens,
+      window: ChatContextBudget.defaultWindow,
+      complete: (msgs) => _aiService.complete(
+        apiKey: _apiKey!,
+        apiParams: {
+          'model': settings.model,
+          'temperature': 0.3,
+          'max_tokens': 2048,
+          'thinking': {'type': 'disabled'},
+        },
+        messages: msgs,
+      ),
+    );
+    usage.setCompacting(false);
+    if (compacted.compactedCount > 0) {
+      _summary = compacted.summary;
+      _summaryCount = (_summaryCount + compacted.compactedCount).clamp(
+        0,
+        _messages.length,
+      );
+      usage.markCompacted(compacted.compactedCount);
+    }
+    notifyListeners();
+  }
+
   List<Map<String, dynamic>> _buildContextMessages() {
     // system 只放每轮不变的 DM 定位 / 规则 / 输出格式，保证多轮对话前缀稳定
     final system = TrpgAiService.buildSystemPrompt();
     final result = <Map<String, dynamic>>[
       {'role': 'system', 'content': system},
     ];
+    if (_summary.trim().isNotEmpty) {
+      result.add({
+        'role': 'system',
+        'content':
+            '【更早冒险的检查点（系统自动生成，可直接采信）】\n'
+            '这段检查点替换了更早的对话，把它当作已确认的背景，不要向玩家复述。\n'
+            '<compacted-summary>\n$_summary\n</compacted-summary>',
+      });
+    }
 
-    // 限制上下文窗口，避免超长
-    const maxHistory = 20;
-    final history = _messages.length > maxHistory
-        ? _messages.sublist(_messages.length - maxHistory)
-        : _messages;
+    final history = _messages.length > _summaryCount
+        ? _messages.sublist(_summaryCount)
+        : const <TrpgMessage>[];
     result.addAll(
       history.map(
         (m) => {'role': m.isUser ? 'user' : 'assistant', 'content': m.content},
@@ -454,6 +522,9 @@ class TrpgController extends ChangeNotifier {
     _apiKey = null;
     _pendingCheck = null;
     _isLoading = false;
+    _summary = '';
+    _summaryCount = 0;
+    usage.resetSession();
     notifyListeners();
   }
 

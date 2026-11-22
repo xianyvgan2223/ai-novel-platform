@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../../chat/application/ai_context_compactor.dart';
+import '../../../chat/application/ai_usage_tracker.dart';
+import '../../../chat/application/chat_context_budget.dart';
 import '../../shared/domain/chapter_setting.dart';
 import '../../shared/domain/outline_chapter.dart';
 import '../../shared/outline_event_parser.dart';
@@ -24,6 +27,11 @@ class OutlineRestructureController extends ChangeNotifier {
   final List<OutlineRestructureMessage> messages = [];
   bool chatting = false;
   String error = '';
+
+  /// 上下文 / 缓存命中 / 压缩状态；重构页顶部的用量条直接读取。
+  final AiUsageTracker usage = AiUsageTracker();
+  String _summary = '';
+  int _summaryCount = 0;
 
   int _nextMessageId = 1;
   CancelToken? _cancelToken;
@@ -165,7 +173,7 @@ class OutlineRestructureController extends ChangeNotifier {
 
   Future<void> send(String input) async {
     final text = input.trim();
-    if (text.isEmpty || chatting) return;
+    if (text.isEmpty || chatting || usage.isCompacting) return;
     final settings = await service.loadSettings();
     if (_disposed) return;
     if (settings.apiKey.isEmpty) {
@@ -203,7 +211,7 @@ class OutlineRestructureController extends ChangeNotifier {
     int messageId,
     List<OutlineRestructureEvent> majors,
   ) async {
-    if (chatting) return;
+    if (chatting || usage.isCompacting) return;
     final normalized = <OutlineRestructureEvent>[
       for (final e in majors)
         OutlineRestructureEvent(
@@ -265,6 +273,38 @@ class OutlineRestructureController extends ChangeNotifier {
     String? visibleText,
     List<OutlineRestructureEvent>? confirmedMajors,
   }) async {
+    usage.setCompacting(true);
+    _safeNotify();
+    final compacted = await compactAiHistory(
+      history: [
+        for (final m in messages.skip(_summaryCount.clamp(0, messages.length)))
+          AiChatTurn(isUser: m.isUser, content: m.content),
+      ],
+      existingSummary: _summary,
+      maxTokens: settings.chapterSetting.maxTokens,
+      window: ChatContextBudget.defaultWindow,
+      complete: (msgs) => service.chatOnce(
+        apiKey: settings.apiKey,
+        apiParams: {
+          'model': settings.chapterSetting.model,
+          'temperature': 0.3,
+          'max_tokens': 2048,
+          'thinking': {'type': 'disabled'},
+        },
+        messages: msgs,
+      ),
+    );
+    if (_disposed) return;
+    usage.setCompacting(false);
+    if (compacted.compactedCount > 0) {
+      _summary = compacted.summary;
+      _summaryCount = (_summaryCount + compacted.compactedCount).clamp(
+        0,
+        messages.length,
+      );
+      usage.markCompacted(compacted.compactedCount);
+    }
+
     final user = OutlineRestructureMessage.user(
       _nextMessageId++,
       visibleText ?? text,
@@ -272,7 +312,7 @@ class OutlineRestructureController extends ChangeNotifier {
     final assistant = OutlineRestructureMessage.assistant(_nextMessageId++)
       ..streaming = true
       ..stage = phase == 'minors' ? 'minors' : 'thinking';
-    final history = List<OutlineRestructureMessage>.from(messages);
+    final history = messages.sublist(_summaryCount.clamp(0, messages.length));
     messages
       ..add(user)
       ..add(assistant);
@@ -379,6 +419,14 @@ class OutlineRestructureController extends ChangeNotifier {
       history: history,
       userInput: input,
       phase: phase,
+      summary: _summary,
+    );
+    usage.beginRequest(
+      estimatedTokens: requestMessages.fold<int>(
+        0,
+        (sum, m) => sum + estimateMessageTokens(m['content'] as String?),
+      ),
+      window: ChatContextBudget.defaultWindow,
     );
     final apiParams = <String, dynamic>{
       'model': settings.chapterSetting.model,
@@ -398,6 +446,7 @@ class OutlineRestructureController extends ChangeNotifier {
         cancelToken: _cancelToken,
         onChunk: (chunk) {
           if (seq != _chatSeq) return;
+          usage.capture(chunk);
           final choices = chunk['choices'] as List?;
           if (choices == null || choices.isEmpty) return;
           final delta = choices[0]['delta'] as Map<String, dynamic>?;
@@ -472,6 +521,9 @@ class OutlineRestructureController extends ChangeNotifier {
     error = '';
     _checkpointMessageId = null;
     _checkpointDone = false;
+    _summary = '';
+    _summaryCount = 0;
+    usage.resetSession();
     _safeNotify();
   }
 

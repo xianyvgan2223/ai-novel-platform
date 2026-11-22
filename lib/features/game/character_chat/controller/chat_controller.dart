@@ -6,6 +6,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import '../../../../core/network/api_service.dart';
 import '../../../../core/db/database_helper.dart';
+import '../../../chat/application/ai_usage_tracker.dart';
+import '../../../chat/application/chat_context_budget.dart';
 import '../../../../core/config/user_setting_service.dart';
 import '../model/character_model.dart';
 import '../data/chat_db_service.dart';
@@ -52,6 +54,9 @@ class CharacterChatController extends ChangeNotifier {
   // ── 摘要 ──
   static const int _summaryThreshold = 30; // 超过30条消息触发摘要
   String? _summary;
+
+  /// 上下文 / 缓存 / 压缩状态（对话页用量条读取）。
+  final AiUsageTracker usage = AiUsageTracker();
 
   // ── 记忆 ──
   int _messageCountSinceMemoryCheck = 0;
@@ -132,6 +137,7 @@ class CharacterChatController extends ChangeNotifier {
       _summary = session.summary.isNotEmpty ? session.summary : null;
       _candidates.clear();
       _candidateIndex.clear();
+      usage.resetSession();
       await _loadApiKey();
     } catch (e) {
       _error = '加载会话失败: $e';
@@ -141,6 +147,7 @@ class CharacterChatController extends ChangeNotifier {
 
   Future<void> selectCharacter(CharacterModel character) async {
     _character = character;
+    usage.resetSession();
     _messages = [
       ChatMessage(
         isUser: false,
@@ -240,6 +247,13 @@ class CharacterChatController extends ChangeNotifier {
     notifyListeners();
 
     final messages = await _buildContextMessages();
+    usage.beginRequest(
+      estimatedTokens: messages.fold<int>(
+        0,
+        (sum, m) => sum + estimateMessageTokens(m['content'] as String?),
+      ),
+      window: ChatContextBudget.defaultWindow,
+    );
 
     try {
       final settings = await UserSettingService.getSettings();
@@ -254,6 +268,7 @@ class CharacterChatController extends ChangeNotifier {
         messages: messages,
         cancelToken: _cancelToken,
         onChunk: (chunk) {
+          usage.capture(chunk);
           try {
             final choices = chunk['choices'] as List?;
             if (choices != null && choices.isNotEmpty) {
@@ -445,13 +460,14 @@ class CharacterChatController extends ChangeNotifier {
     // 简单截断式的摘要（不额外调用 API 节省 token）
     const maxChars = 2000;
     if (text.length > maxChars) {
-      _summary = text.substring(0, maxChars) + '...(截断)';
+      _summary = '${text.substring(0, maxChars)}...(截断)';
     } else {
       _summary = text;
     }
 
     // 从消息列表中移除被摘要的消息
     _messages = _messages.sublist(summarizeCount);
+    usage.markCompacted(summarizeCount);
     debugPrint('摘要: 压缩了 $summarizeCount 条消息');
 
     // 持久化摘要到会话记录
@@ -580,6 +596,7 @@ class CharacterChatController extends ChangeNotifier {
     _worldEntries = [];
     _summary = null;
     _messageCountSinceMemoryCheck = 0;
+    usage.resetSession();
     notifyListeners();
   }
 
@@ -594,6 +611,7 @@ class CharacterChatController extends ChangeNotifier {
         _messages = [];
         _candidates.clear();
         _candidateIndex.clear();
+        usage.resetSession();
       }
       notifyListeners();
     } catch (e) {

@@ -3,6 +3,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:deepseekapp/core/theme/app_palette.dart';
+import 'package:deepseekapp/features/chat/presentation/widgets/ai_usage_bar.dart';
 import '../../../../core/widgets/keyboard_inset_padding.dart';
 import '../controller/chat_controller.dart';
 import '../model/character_model.dart';
@@ -144,10 +145,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                       padding: const EdgeInsets.symmetric(vertical: 24),
                       child: Text(
                         '暂无条目',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: p.textTertiary,
-                        ),
+                        style: TextStyle(fontSize: 13, color: p.textTertiary),
                       ),
                     )
                   else
@@ -326,10 +324,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               widget.controller.addWorldEntry(title, content, keywords);
               Navigator.of(ctx).pop();
             },
-            child: Text(
-              '保存',
-              style: TextStyle(fontSize: 13, color: p.accent),
-            ),
+            child: Text('保存', style: TextStyle(fontSize: 13, color: p.accent)),
           ),
         ],
       ),
@@ -367,11 +362,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 color: p.dangerSoft,
                 child: Row(
                   children: [
-                    Icon(
-                      Icons.error_outline,
-                      size: 14,
-                      color: p.danger,
-                    ),
+                    Icon(Icons.error_outline, size: 14, color: p.danger),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
@@ -390,6 +381,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
               ),
             ),
             if (summary != null && summary.isNotEmpty) _buildSummaryBar(),
+            AiUsageBar(usage: ctrl.usage.snapshot),
             _buildInputArea(isLoading),
           ],
         ),
@@ -407,10 +399,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
           ? p.warning.withValues(alpha: 0.16)
           : const Color(0xFFFFF9E6),
       alignment: Alignment.center,
-      child: Text(
-        '早期对话已压缩为摘要',
-        style: TextStyle(fontSize: 11, color: gold),
-      ),
+      child: Text('早期对话已压缩为摘要', style: TextStyle(fontSize: 11, color: gold)),
     );
   }
 
@@ -514,10 +503,7 @@ class _ChatRoomPageState extends State<ChatRoomPage> {
                 style: TextStyle(fontSize: 13, color: p.textPrimary),
                 decoration: InputDecoration(
                   hintText: '说点什么...',
-                  hintStyle: TextStyle(
-                    color: p.textTertiary,
-                    fontSize: 13,
-                  ),
+                  hintStyle: TextStyle(color: p.textTertiary, fontSize: 13),
                   filled: true,
                   fillColor: p.surfaceMuted,
                   contentPadding: const EdgeInsets.symmetric(
@@ -662,9 +648,7 @@ class _MessageBubble extends StatelessWidget {
                 message.content,
                 style: TextStyle(
                   fontSize: 13,
-                  color: isCharacter
-                      ? p.bubbleAssistantText
-                      : p.bubbleUserText,
+                  color: isCharacter ? p.bubbleAssistantText : p.bubbleUserText,
                   height: 1.5,
                 ),
               ),
@@ -773,10 +757,7 @@ class _TypingIndicator extends StatelessWidget {
       width: 6,
       height: 6,
       child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: color,
-          shape: BoxShape.circle,
-        ),
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
       ),
     );
   }

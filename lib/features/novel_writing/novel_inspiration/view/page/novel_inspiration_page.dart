@@ -13,6 +13,7 @@ import '../../../outline_editing/view/page/outline_edit_chapter_list_page.dart';
 import '../../../outline_editing/view/page/outline_edit_novel_list_page.dart';
 import '../../../shared/domain/outline_chapter.dart';
 import '../../../../chat/presentation/markdown_cleaner.dart';
+import '../../../../chat/presentation/widgets/ai_usage_bar.dart';
 import '../../controller/inspiration_controller.dart';
 import '../../controller/inspiration_tts_controller.dart';
 import '../../domain/inspiration_models.dart';
@@ -1671,9 +1672,7 @@ class _NovelInspirationPageState extends State<NovelInspirationPage> {
                       }),
                       style: TextButton.styleFrom(
                         visualDensity: VisualDensity.compact,
-                        foregroundColor: selecting
-                            ? p.accent
-                            : p.textSecondary,
+                        foregroundColor: selecting ? p.accent : p.textSecondary,
                         minimumSize: Size.zero,
                         padding: const EdgeInsets.symmetric(horizontal: 4),
                       ),
@@ -1875,6 +1874,8 @@ class _NovelInspirationPageState extends State<NovelInspirationPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (_mode == _InspirationMode.chat)
+                AiUsageBar(usage: _controller.chatUsage.snapshot),
               if (busy)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4),

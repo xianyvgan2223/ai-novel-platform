@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:deepseekapp/core/config/route_names.dart';
 import 'package:deepseekapp/core/theme/app_palette.dart';
+import 'package:deepseekapp/features/chat/presentation/widgets/ai_usage_bar.dart';
 import '../../controller/outline_edit_controller.dart';
 import '../../model/outline_edit_chat_message.dart';
 import '../../model/outline_edit_draft.dart';
@@ -144,6 +145,10 @@ class _OutlineAiChatSheetState extends State<OutlineAiChatSheet> {
               // 「当前大纲」作为对话里的第一条气泡展示，随对话一起滚动看全文
               Expanded(child: _buildMessageList(controller)),
               if (controller.chatError.isNotEmpty) _buildError(controller),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: AiUsageBar(usage: controller.usage.snapshot),
+              ),
               _buildQuickPrompts(controller),
               _buildInput(controller),
             ],

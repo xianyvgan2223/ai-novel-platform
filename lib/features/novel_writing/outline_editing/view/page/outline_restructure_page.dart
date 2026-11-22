@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:deepseekapp/core/config/route_names.dart';
 import 'package:deepseekapp/core/theme/app_palette.dart';
+import 'package:deepseekapp/features/chat/presentation/widgets/ai_usage_bar.dart';
 
 import '../../controller/outline_edit_controller.dart';
 import '../../controller/outline_restructure_controller.dart';
@@ -213,6 +214,10 @@ class _OutlineRestructurePageState extends State<OutlineRestructurePage> {
                 child: _controller.hasMessages
                     ? _buildMessages()
                     : _buildIntro(),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: AiUsageBar(usage: _controller.usage.snapshot),
               ),
               if (_controller.error.isNotEmpty) _buildError(),
               if (!_controller.hasMessages)

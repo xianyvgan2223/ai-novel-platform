@@ -95,6 +95,7 @@ $flagText''';
     required Map<String, dynamic> apiParams,
     required List<Map<String, dynamic>> messages,
     CancelToken? cancelToken,
+    void Function(Map<String, dynamic> response)? onUsage,
   }) async {
     final response = await _apiService.chat(
       apiKey: apiKey,
@@ -102,11 +103,26 @@ $flagText''';
       messages: messages,
       cancelToken: cancelToken,
     );
+    onUsage?.call(response);
     final content = _extractContent(response);
     if (content.isEmpty) {
       throw Exception('AI 响应内容为空');
     }
     return parse(content);
+  }
+
+  /// 供上下文压缩使用的非流式补全。
+  Future<String> complete({
+    required String apiKey,
+    required Map<String, dynamic> apiParams,
+    required List<Map<String, dynamic>> messages,
+  }) async {
+    final response = await _apiService.chat(
+      apiKey: apiKey,
+      apiParams: apiParams,
+      messages: messages,
+    );
+    return _extractContent(response).trim();
   }
 
   /// 解析 DM 回复文本为结构化对象（含容错）

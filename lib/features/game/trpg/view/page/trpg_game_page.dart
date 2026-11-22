@@ -3,6 +3,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:deepseekapp/core/theme/app_palette.dart';
+import 'package:deepseekapp/features/chat/presentation/widgets/ai_usage_bar.dart';
 import '../../controller/trpg_controller.dart';
 import '../../model/character_sheet.dart';
 import '../../model/dm_response.dart';
@@ -100,6 +101,7 @@ class _TrpgGamePageState extends State<TrpgGamePage> {
           if (error != null) _buildErrorBar(error),
           _buildSceneBar(),
           Expanded(child: _buildMessageList(messages, _controller.isLoading)),
+          AiUsageBar(usage: _controller.usage.snapshot),
           if (pendingCheck != null) _buildCheckBar(pendingCheck),
           _buildInputArea(),
         ],
@@ -155,11 +157,7 @@ class _TrpgGamePageState extends State<TrpgGamePage> {
       centerTitle: true,
       actions: [
         IconButton(
-          icon: Icon(
-            Icons.badge_outlined,
-            size: 20,
-            color: p.textPrimary,
-          ),
+          icon: Icon(Icons.badge_outlined, size: 20, color: p.textPrimary),
           constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
           onPressed: () => _showCharacterSheet(character),
         ),
@@ -182,10 +180,7 @@ class _TrpgGamePageState extends State<TrpgGamePage> {
           Icon(Icons.error_outline, size: 14, color: p.danger),
           const SizedBox(width: 6),
           Expanded(
-            child: Text(
-              error,
-              style: TextStyle(fontSize: 11, color: p.danger),
-            ),
+            child: Text(error, style: TextStyle(fontSize: 11, color: p.danger)),
           ),
         ],
       ),
@@ -351,16 +346,10 @@ class _TrpgGamePageState extends State<TrpgGamePage> {
                 Expanded(
                   child: TextField(
                     controller: _inputCtrl,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: p.textPrimary,
-                    ),
+                    style: TextStyle(fontSize: 13, color: p.textPrimary),
                     decoration: InputDecoration(
                       hintText: '描述你的行动…',
-                      hintStyle: TextStyle(
-                        color: p.textTertiary,
-                        fontSize: 13,
-                      ),
+                      hintStyle: TextStyle(color: p.textTertiary, fontSize: 13),
                       filled: true,
                       fillColor: p.surfaceMuted,
                       contentPadding: const EdgeInsets.symmetric(
@@ -480,10 +469,7 @@ class _TrpgGamePageState extends State<TrpgGamePage> {
                   character.skilledSkills
                       .map((s) => CharacterSheet.skillLabels[s] ?? s)
                       .join('、'),
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: p.textPrimary,
-                  ),
+                  style: TextStyle(fontSize: 12, color: p.textPrimary),
                 ),
               ],
               if (character.inventory.isNotEmpty) ...[
@@ -499,10 +485,7 @@ class _TrpgGamePageState extends State<TrpgGamePage> {
                 const SizedBox(height: 6),
                 Text(
                   character.inventory.join('、'),
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: p.textPrimary,
-                  ),
+                  style: TextStyle(fontSize: 12, color: p.textPrimary),
                 ),
               ],
             ],
@@ -544,10 +527,7 @@ class _TrpgGamePageState extends State<TrpgGamePage> {
           ),
         ),
         const SizedBox(height: 2),
-        Text(
-          label,
-          style: TextStyle(fontSize: 10, color: p.textTertiary),
-        ),
+        Text(label, style: TextStyle(fontSize: 10, color: p.textTertiary)),
       ],
     );
   }
@@ -622,9 +602,7 @@ class _MessageBubble extends StatelessWidget {
                 bottomLeft: const Radius.circular(14),
                 bottomRight: const Radius.circular(14),
               ),
-              border: !isUser && p.isDark
-                  ? Border.all(color: p.border)
-                  : null,
+              border: !isUser && p.isDark ? Border.all(color: p.border) : null,
               boxShadow: isUser || p.isDark
                   ? null
                   : [
@@ -703,10 +681,7 @@ class _Dot extends StatelessWidget {
       width: 6,
       height: 6,
       child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: color,
-          shape: BoxShape.circle,
-        ),
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
       ),
     );
   }

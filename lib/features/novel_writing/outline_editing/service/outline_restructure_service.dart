@@ -61,6 +61,7 @@ class OutlineRestructureService {
     required List<OutlineRestructureMessage> history,
     required String userInput,
     String phase = 'all',
+    String summary = '',
   }) {
     final recent = history.length > maxHistory
         ? history.sublist(history.length - maxHistory)
@@ -72,6 +73,7 @@ class OutlineRestructureService {
           outline: outline,
           scope: scope,
           phase: phase,
+          summary: summary,
         ),
       },
       for (final m in recent)
@@ -94,6 +96,7 @@ class OutlineRestructureService {
     required OutlineRecord outline,
     required OutlineRestructureScope scope,
     String phase = 'all',
+    String summary = '',
   }) {
     final buf = StringBuffer()
       ..writeln(
@@ -155,7 +158,15 @@ class OutlineRestructureService {
       ..writeln('- 每个事件至少一行 T: 和一行 S:；概要可以多行，每行都以 S: 开头。')
       ..writeln('- **不限制字数或篇幅**：按剧情需要把标题与概要写完整，不要为了凑长度或省长度而压缩；也不要在提示词里输出字数统计。')
       ..writeln('- 只输出【重构范围】对应的事件，不要输出范围外事件。')
-      ..writeln()
+      ..writeln();
+    if (summary.trim().isNotEmpty) {
+      buf
+        ..writeln('【更早对话的检查点】')
+        ..writeln('下面是更早轮次的压缩摘要，把它当作已确认的上下文，不要向用户复述：')
+        ..writeln(summary.trim())
+        ..writeln();
+    }
+    buf
       ..writeln('【小说设定】')
       ..writeln('书名：${_orNone(outline.title)}')
       ..writeln('类型：${_orNone(outline.genre)}')

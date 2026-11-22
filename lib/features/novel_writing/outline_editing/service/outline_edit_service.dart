@@ -22,7 +22,7 @@ class OutlineEditService {
   final ChapterWriteService _chapterService;
 
   OutlineEditService({ChapterWriteService? chapterService})
-      : _chapterService = chapterService ?? ChapterWriteService();
+    : _chapterService = chapterService ?? ChapterWriteService();
 
   /// 加载全局设置（API Key）与章节写作设置（模型 / 温度 / 最大长度 / 深度思考）
   Future<({String apiKey, ChapterSetting chapterSetting})> loadSettings() =>
@@ -74,6 +74,7 @@ class OutlineEditService {
     String nextMajor = '',
     String storyState = '',
     String foreshadows = '',
+    String summary = '',
   }) {
     final system = buildSystemPrompt(
       outline: outline,
@@ -88,6 +89,7 @@ class OutlineEditService {
       nextMajor: nextMajor,
       storyState: storyState,
       foreshadows: foreshadows,
+      summary: summary,
     );
     // 历史只取最近若干条；助手消息在界面里可能很长，同样按长度裁剪
     final recent = history.length > maxHistory
@@ -116,6 +118,7 @@ class OutlineEditService {
     String nextMajor = '',
     String storyState = '',
     String foreshadows = '',
+    String summary = '',
   }) {
     final buf = StringBuffer()
       ..writeln('你是小说大纲编辑助手，负责协助用户撰写、修改与细化**小事件大纲**（事件标题与事件概要）。')
@@ -128,7 +131,15 @@ class OutlineEditService {
       ..writeln('- 严格按用户的要求输出结果本身，不要寒暄、解释，也不要输出 Markdown 代码块标记')
       ..writeln('- 与小说设定、所属大事件、同批所选事件及前后事件保持一致；除用户明确要求外，不改变既有剧情走向、人物设定与伏笔安排')
       ..writeln('- 篇幅与既有条目相近（通常 1-3 句；用户另有要求时从其要求）')
-      ..writeln()
+      ..writeln();
+    if (summary.trim().isNotEmpty) {
+      buf
+        ..writeln('【更早对话的检查点】')
+        ..writeln('下面是更早轮次的压缩摘要，把它当作已确认的上下文，不要向用户复述：')
+        ..writeln(summary.trim())
+        ..writeln();
+    }
+    buf
       ..writeln('【小说设定】')
       ..writeln('类型：${_orNone(outline.genre)}')
       ..writeln('主题：${_orNone(outline.theme)}')
@@ -193,8 +204,7 @@ class OutlineEditService {
   }
 
   /// 空值占位，避免提示词出现空栏目造成模型误解
-  String _orNone(String value) =>
-      value.trim().isEmpty ? '（未填写）' : value.trim();
+  String _orNone(String value) => value.trim().isEmpty ? '（未填写）' : value.trim();
 
   /// 超长文本裁成「头部 + 尾部」，中间用省略标记连接（按码点裁剪，不会截断 emoji）
   String _clip(String text, int max) {
