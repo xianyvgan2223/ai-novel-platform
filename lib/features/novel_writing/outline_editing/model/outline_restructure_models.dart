@@ -38,7 +38,10 @@ class OutlineRestructureEvent {
 class OutlineRestructureResult {
   final List<OutlineRestructureEvent> events;
 
-  const OutlineRestructureResult(this.events);
+  /// 模型给出的重构方案说明（3-6 条），用于在页面上展示“为什么这样改”。
+  final String plan;
+
+  const OutlineRestructureResult(this.events, {this.plan = ''});
 
   int get majorCount => events.where((e) => e.isMajor).length;
 
@@ -52,6 +55,12 @@ class OutlineRestructureResult {
 
   String toDsl() {
     final buf = StringBuffer();
+    if (plan.trim().isNotEmpty) {
+      buf.writeln('@@PLAN');
+      for (final line in plan.split('\n')) {
+        if (line.trim().isNotEmpty) buf.writeln('P: ${line.trim()}');
+      }
+    }
     for (final e in events) {
       buf.write(e.toDsl());
     }

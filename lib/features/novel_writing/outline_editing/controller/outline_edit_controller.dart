@@ -1365,7 +1365,9 @@ class OutlineEditController extends ChangeNotifier {
     try {
       await service.streamChat(
         apiKey: settings.apiKey,
-        apiParams: apiParams,
+        // 只有显式传 stream 才会走 SSE 流式，否则整段等非流式返回，
+        // 聊天面板里看不到思考过程与正文的实时输出。
+        apiParams: {...apiParams, 'stream': true},
         messages: requestMessages,
         cancelToken: _cancelToken,
         onChunk: (chunk) {

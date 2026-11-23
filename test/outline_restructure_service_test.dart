@@ -189,6 +189,54 @@ S: 不该出现。
     expect(current, greaterThan(after));
   });
 
+  test('解析 @@PLAN 方案，并和支持数量约束的提示词一起工作', () {
+    const raw = '''
+@@PLAN
+P: 1. 这一段的冲突起得太晚。
+P: 2. 把两次追杀合并成一次。
+@@MAJOR
+T: 大事件甲
+S: 概要甲。
+@@END
+''';
+    final parsed = service.parseResult(raw, expectsMajor: true);
+    expect(parsed.error, isEmpty);
+    expect(parsed.result!.plan, contains('冲突起得太晚'));
+    expect(parsed.result!.plan, contains('两次追杀合并'));
+
+    final scope = OutlineRestructureScope(
+      selectedLocalIds: const [1, 2],
+      startEventIndex: 3,
+      endEventIndex: 4,
+      selectedEvents: const [
+        OutlineRestructureEvent(isMajor: true, title: '甲', summary: '甲概要'),
+        OutlineRestructureEvent(isMajor: false, title: '乙', summary: '乙概要'),
+      ],
+      hasMajor: true,
+      parentMajor: null,
+      beforeMajors: const [
+        OutlineRestructureEvent(isMajor: true, title: '更早', summary: '更早概要'),
+        OutlineRestructureEvent(isMajor: true, title: '最近', summary: '最近概要'),
+      ],
+      afterMajors: const [
+        OutlineRestructureEvent(isMajor: true, title: '下一', summary: '下一概要'),
+        OutlineRestructureEvent(isMajor: true, title: '更后', summary: '更后概要'),
+      ],
+    );
+    final prompt = service.buildSystemPrompt(
+      outline: OutlineRecord(title: '测试小说'),
+      scope: scope,
+      requestedMajorCount: 5,
+      beforeMajorCount: 1,
+      afterMajorCount: 1,
+    );
+    expect(prompt, contains('必须正好输出 5 个大事件'));
+    expect(prompt, contains('最近'));
+    expect(prompt, isNot(contains('更早')));
+    expect(prompt, contains('下一'));
+    expect(prompt, isNot(contains('更后')));
+  });
+
   test('缺少概要不载入，避免生成空事件', () {
     const raw = '''
 @@MAJOR

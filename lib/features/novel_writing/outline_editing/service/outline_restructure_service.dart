@@ -62,6 +62,10 @@ class OutlineRestructureService {
     required String userInput,
     String phase = 'all',
     String summary = '',
+    int? beforeMajorCount,
+    int? afterMajorCount,
+    int? requestedMajorCount,
+    int? requestedMinorCount,
   }) {
     final recent = history.length > maxHistory
         ? history.sublist(history.length - maxHistory)
@@ -74,6 +78,10 @@ class OutlineRestructureService {
           scope: scope,
           phase: phase,
           summary: summary,
+          beforeMajorCount: beforeMajorCount,
+          afterMajorCount: afterMajorCount,
+          requestedMajorCount: requestedMajorCount,
+          requestedMinorCount: requestedMinorCount,
         ),
       },
       for (final m in recent)
@@ -97,7 +105,13 @@ class OutlineRestructureService {
     required OutlineRestructureScope scope,
     String phase = 'all',
     String summary = '',
+    int? beforeMajorCount,
+    int? afterMajorCount,
+    int? requestedMajorCount,
+    int? requestedMinorCount,
   }) {
+    final beforeMajors = _takeBefore(scope.beforeMajors, beforeMajorCount);
+    final afterMajors = _takeAfter(scope.afterMajors, afterMajorCount);
     final buf = StringBuffer()
       ..writeln(
         '你是小说大纲「事件重构」助手。你的任务不是润色单条事件，而是把用户选中的一段大纲重新设计成前后连贯、因果成立、节奏合理的一组事件。',
@@ -135,9 +149,24 @@ class OutlineRestructureService {
         ..writeln('- 这些小事件必须全部归到【所属大事件】名下；按时间顺序输出，保持该大事件的既有走向。')
         ..writeln('- **小事件数量按用户要求决定，不要求与现有数量相同**；用户要几个就输出几个，不能只输出一个。');
     }
+    if (requestedMajorCount != null && requestedMajorCount > 0) {
+      buf.writeln(
+        '- **数量硬约束**：用户本轮明确要求输出 $requestedMajorCount 个大事件，必须正好输出 $requestedMajorCount 个大事件，不能只输出 1 个。',
+      );
+    }
+    if (requestedMinorCount != null && requestedMinorCount > 0) {
+      buf.writeln(
+        '- **数量硬约束**：用户本轮明确要求输出 $requestedMinorCount 个小事件，必须正好输出 $requestedMinorCount 个小事件。',
+      );
+    }
     buf
       ..writeln()
-      ..writeln('【输出格式】逐行严格按下面的 DSL，不要加任何其它符号：');
+      ..writeln('【输出格式】逐行严格按下面的 DSL，不要加任何其它符号：')
+      ..writeln('@@PLAN')
+      ..writeln('P: 1. 这一段现在的问题 / 要改什么')
+      ..writeln('P: 2. 重构后的节拍或结构变化')
+      ..writeln('P: 3. 与前后大事件的衔接方式')
+      ..writeln('（方案 3-6 条即可，先输出方案，再输出事件）');
     if (phase == 'majors' ||
         phase == 'minors' ||
         (phase != 'minors' && scope.hasMajor)) {
@@ -188,10 +217,10 @@ class OutlineRestructureService {
     buf
       ..writeln()
       ..writeln('【范围之前的大事件】（按时间先后，只读，用于承接）');
-    if (scope.beforeMajors.isEmpty) {
+    if (beforeMajors.isEmpty) {
       buf.writeln('（无）');
     } else {
-      for (final e in scope.beforeMajors) {
+      for (final e in beforeMajors) {
         buf.writeln(_formatEvent(e));
       }
     }
@@ -199,10 +228,10 @@ class OutlineRestructureService {
     buf
       ..writeln()
       ..writeln('【范围之后的大事件】（按时间先后，只读，用于收束和衔接）');
-    if (scope.afterMajors.isEmpty) {
+    if (afterMajors.isEmpty) {
       buf.writeln('（无）');
     } else {
-      for (final e in scope.afterMajors) {
+      for (final e in afterMajors) {
         buf.writeln(_formatEvent(e));
       }
     }
@@ -225,6 +254,28 @@ class OutlineRestructureService {
   }
 
   String _orNone(String value) => value.trim().isEmpty ? '（未填写）' : value.trim();
+
+  /// 前文注入取**离选区最近**的 N 个；未指定时取全部。
+  List<OutlineRestructureEvent> _takeBefore(
+    List<OutlineRestructureEvent> all,
+    int? count,
+  ) {
+    if (count == null) return all;
+    if (count <= 0) return const [];
+    if (count >= all.length) return all;
+    return all.sublist(all.length - count);
+  }
+
+  /// 后文注入取离选区最近的 N 个；未指定时取全部。
+  List<OutlineRestructureEvent> _takeAfter(
+    List<OutlineRestructureEvent> all,
+    int? count,
+  ) {
+    if (count == null) return all;
+    if (count <= 0) return const [];
+    if (count >= all.length) return all;
+    return all.sublist(0, count);
+  }
 
   /// 把模型输出解析成结构化事件。返回结果或可展示的错误原因。
   ({OutlineRestructureResult? result, String error}) parseResult(
@@ -266,6 +317,8 @@ class OutlineRestructureService {
 
   ({OutlineRestructureResult? result, String error}) _parseDsl(String text) {
     final events = <OutlineRestructureEvent>[];
+    final planLines = <String>[];
+    var inPlan = false;
     var inBlock = false;
     var isMajor = false;
     var title = '';
@@ -297,10 +350,29 @@ class OutlineRestructureService {
         flush();
         break;
       }
+      if (line == '@@PLAN') {
+        flush();
+        inPlan = true;
+        continue;
+      }
       if (line == '@@MAJOR' || line == '@@MINOR') {
         flush();
+        inPlan = false;
         inBlock = true;
         isMajor = line == '@@MAJOR';
+        continue;
+      }
+      if (inPlan) {
+        if (line.startsWith('P:') ||
+            line.startsWith('P：') ||
+            line.startsWith('方案:') ||
+            line.startsWith('方案：')) {
+          planLines.add(
+            line.substring(line.indexOf(RegExp(r'[:：]')) + 1).trim(),
+          );
+        } else {
+          planLines.add(line);
+        }
         continue;
       }
       if (!inBlock) continue;
@@ -328,7 +400,12 @@ class OutlineRestructureService {
     if (events.isEmpty) {
       return (result: null, error: '模型输出里没有可识别的事件');
     }
-    return (result: OutlineRestructureResult(events), error: '');
+    final plan = planLines
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .join('\n')
+        .trim();
+    return (result: OutlineRestructureResult(events, plan: plan), error: '');
   }
 
   String _validate(

@@ -780,7 +780,9 @@ class _ThinkingPanel extends StatefulWidget {
 }
 
 class _ThinkingPanelState extends State<_ThinkingPanel> {
-  bool _expanded = false;
+  // 生成过程中默认展开：用户要能实时看到思考过程，而不是只有一个
+  // 「思考过程（N 字）」的折叠标题。生成结束后保持当前展开状态。
+  late bool _expanded = widget.streaming;
 
   @override
   Widget build(BuildContext context) {

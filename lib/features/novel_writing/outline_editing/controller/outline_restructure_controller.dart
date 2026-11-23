@@ -43,11 +43,42 @@ class OutlineRestructureController extends ChangeNotifier {
   int? _checkpointMessageId;
   bool _checkpointDone = false;
 
+  /// 注入上下文的大事件数量。上限由选区序号决定：
+  /// 之前最多 [scope.beforeMajors].length 个，之后最多 [scope.afterMajors].length 个。
+  int _injectBeforeMajors = 0;
+  int _injectAfterMajors = 0;
+
+  /// 最近一次请求是否开启了深度思考；关闭时界面会提示「看不到思考」的原因。
+  bool _thinkingEnabled = false;
+
   OutlineRestructureController({
     required this.edit,
     required this.scope,
     OutlineRestructureService? service,
-  }) : service = service ?? OutlineRestructureService();
+  }) : service = service ?? OutlineRestructureService() {
+    _injectBeforeMajors = scope.beforeMajors.length;
+    _injectAfterMajors = scope.afterMajors.length;
+  }
+
+  int get injectBeforeMajors => _injectBeforeMajors;
+  int get injectAfterMajors => _injectAfterMajors;
+  bool get thinkingEnabled => _thinkingEnabled;
+  int get maxInjectBeforeMajors => scope.beforeMajors.length;
+  int get maxInjectAfterMajors => scope.afterMajors.length;
+
+  void setInjectBeforeMajors(int value) {
+    final next = value.clamp(0, scope.beforeMajors.length);
+    if (next == _injectBeforeMajors) return;
+    _injectBeforeMajors = next;
+    _safeNotify();
+  }
+
+  void setInjectAfterMajors(int value) {
+    final next = value.clamp(0, scope.afterMajors.length);
+    if (next == _injectAfterMajors) return;
+    _injectAfterMajors = next;
+    _safeNotify();
+  }
 
   /// 进入页面时算好选区。返回 scope 或不能重构的原因。
   static ({OutlineRestructureScope? scope, String error}) buildScope(
@@ -182,6 +213,7 @@ class OutlineRestructureController extends ChangeNotifier {
       return;
     }
     _pauseAfterMajors = settings.chapterSetting.restructurePauseAfterMajors;
+    final counts = _requestedCounts(text);
 
     // 已停在大事件检查点时，用户继续发要求 = 调整并重新生成大事件；
     // 先把旧检查点的编辑器收掉，避免同时出现两个可编辑检查点。
@@ -189,7 +221,13 @@ class OutlineRestructureController extends ChangeNotifier {
       final old = _messageById(_checkpointMessageId!);
       old?.awaitingMajors = false;
       _checkpointMessageId = null;
-      await _sendPhase(text, settings, phase: 'majors', checkpoint: true);
+      await _sendPhase(
+        text,
+        settings,
+        phase: 'majors',
+        checkpoint: true,
+        requestedMajorCount: counts.major,
+      );
       return;
     }
 
@@ -199,11 +237,24 @@ class OutlineRestructureController extends ChangeNotifier {
         scope.hasMinor &&
         _pauseAfterMajors &&
         !_checkpointDone) {
-      await _sendPhase(text, settings, phase: 'majors', checkpoint: true);
+      await _sendPhase(
+        text,
+        settings,
+        phase: 'majors',
+        checkpoint: true,
+        requestedMajorCount: counts.major,
+      );
       return;
     }
 
-    await _sendPhase(text, settings, phase: 'all', checkpoint: false);
+    await _sendPhase(
+      text,
+      settings,
+      phase: 'all',
+      checkpoint: false,
+      requestedMajorCount: counts.major,
+      requestedMinorCount: counts.minor,
+    );
   }
 
   /// 用户在检查点改完大事件后，继续生成小事件。
@@ -265,6 +316,105 @@ class OutlineRestructureController extends ChangeNotifier {
     return null;
   }
 
+  ({OutlineRestructureResult? result, String error}) _parseForPhase(
+    String raw,
+    String phase,
+  ) {
+    if (phase == 'majors') {
+      return service.parseResult(raw, expectsMajor: true, allowMinor: false);
+    }
+    if (phase == 'minors') {
+      return service.parseResult(raw, expectsMajor: true, allowMinor: true);
+    }
+    return service.parseResult(
+      raw,
+      expectsMajor: scope.hasMajor,
+      allowMinor: scope.hasMinor,
+    );
+  }
+
+  String? _countMismatch(
+    OutlineRestructureResult result, {
+    required String phase,
+    required int? requestedMajorCount,
+    required int? requestedMinorCount,
+  }) {
+    if (phase != 'minors' &&
+        requestedMajorCount != null &&
+        result.majorCount != requestedMajorCount) {
+      return '要求 $requestedMajorCount 个大事件，实际 ${result.majorCount} 个';
+    }
+    if (requestedMinorCount != null &&
+        result.minorCount != requestedMinorCount) {
+      return '要求 $requestedMinorCount 个小事件，实际 ${result.minorCount} 个';
+    }
+    return null;
+  }
+
+  /// 从用户本轮要求里解析「N 个大事件 / N 个小事件」。
+  ///
+  /// 只认明确带类型的数量，避免把「第 5 个事件」误当成数量要求。
+  ({int? major, int? minor}) _requestedCounts(String text) {
+    final pattern = RegExp(r'(\d+|[一二两三四五六七八九十百]+)\s*个?\s*(大事件|小事件)');
+    int? major;
+    int? minor;
+    for (final m in pattern.allMatches(text)) {
+      // 「第 5 个大事件」是在指序号，不是要求生成 5 个。
+      if (m.start > 0 && text.substring(m.start - 1, m.start) == '第') continue;
+      final raw = m.group(1) ?? '';
+      final n = int.tryParse(raw) ?? _chineseNumber(raw);
+      if (n == null || n <= 0) continue;
+      if (m.group(2) == '大事件') {
+        major = n;
+      } else {
+        minor = n;
+      }
+    }
+    return (major: major, minor: minor);
+  }
+
+  int? _chineseNumber(String raw) {
+    const digits = {
+      '一': 1,
+      '二': 2,
+      '两': 2,
+      '三': 3,
+      '四': 4,
+      '五': 5,
+      '六': 6,
+      '七': 7,
+      '八': 8,
+      '九': 9,
+      '十': 10,
+    };
+    if (raw.isEmpty) return null;
+    if (raw == '十') return 10;
+    if (raw.length == 1) return digits[raw];
+    // 十一 ~ 十九 / 二十 ~ 九十九
+    if (raw.endsWith('十')) {
+      final tens = digits[raw[0]];
+      return tens == null ? null : tens * 10;
+    }
+    final idx = raw.indexOf('十');
+    if (idx >= 0) {
+      if (idx == 0) {
+        final ones = digits[raw.substring(1)];
+        return ones == null ? null : 10 + ones;
+      }
+      final tens = digits[raw.substring(0, idx)];
+      final ones = digits[raw.substring(idx + 1)];
+      if (tens == null) return null;
+      return tens * 10 + (ones ?? 0);
+    }
+    final digitsOnly = raw.split('').map((e) => digits[e]).toList();
+    if (digitsOnly.any((e) => e == null)) return null;
+    var value = 0;
+    for (final d in digitsOnly) {
+      value = value * 10 + d!;
+    }
+    return value;
+  }
+
   Future<void> _sendPhase(
     String text,
     ({String apiKey, ChapterSetting chapterSetting}) settings, {
@@ -272,7 +422,10 @@ class OutlineRestructureController extends ChangeNotifier {
     required bool checkpoint,
     String? visibleText,
     List<OutlineRestructureEvent>? confirmedMajors,
+    int? requestedMajorCount,
+    int? requestedMinorCount,
   }) async {
+    _thinkingEnabled = settings.chapterSetting.enableThinking;
     usage.setCompacting(true);
     _safeNotify();
     final compacted = await compactAiHistory(
@@ -324,13 +477,15 @@ class OutlineRestructureController extends ChangeNotifier {
       history: history,
       settings: settings,
       assistant: assistant,
+      requestedMajorCount: requestedMajorCount,
+      requestedMinorCount: requestedMinorCount,
     );
     if (response.cancelled || _disposed) return;
 
     chatting = false;
     _cancelToken = null;
     assistant.streaming = false;
-    final raw = response.raw;
+    var raw = response.raw;
     if (raw.isEmpty) {
       assistant.error = true;
       assistant.content = response.error.isEmpty
@@ -341,16 +496,7 @@ class OutlineRestructureController extends ChangeNotifier {
       return;
     }
 
-    final parsed = phase == 'majors'
-        ? service.parseResult(raw, expectsMajor: true, allowMinor: false)
-        : phase == 'minors'
-        ? service.parseResult(raw, expectsMajor: true, allowMinor: true)
-        : service.parseResult(
-            raw,
-            expectsMajor: scope.hasMajor,
-            allowMinor: scope.hasMinor,
-          );
-
+    var parsed = _parseForPhase(raw, phase);
     if (parsed.result == null) {
       assistant.error = true;
       assistant.content = '生成结果格式不正确：${parsed.error}';
@@ -358,7 +504,69 @@ class OutlineRestructureController extends ChangeNotifier {
       _safeNotify();
       return;
     }
-    final result = parsed.result!;
+    var result = parsed.result!;
+
+    // 用户明确要求「5 个大事件 / 3 个小事件」时，模型偶尔只输出一个。
+    // 第一次数量不符时自动补一轮明确的校正请求，仍不符才报错。
+    var mismatch = _countMismatch(
+      result,
+      phase: phase,
+      requestedMajorCount: requestedMajorCount,
+      requestedMinorCount: requestedMinorCount,
+    );
+    if (mismatch != null) {
+      assistant.raw = '';
+      assistant.thinking = '';
+      assistant.stage = phase == 'minors' ? 'minors' : 'thinking';
+      assistant.streaming = true;
+      _safeNotify();
+      final correction =
+          '$text\n\n'
+          '【数量校正】上一轮结果不符合数量要求：$mismatch。'
+          '请重新输出完整结果，严格按用户要求的数量输出，不能少写。';
+      final retry = await _runRequest(
+        input: correction,
+        phase: phase,
+        history: history,
+        settings: settings,
+        assistant: assistant,
+        requestedMajorCount: requestedMajorCount,
+        requestedMinorCount: requestedMinorCount,
+      );
+      if (retry.cancelled || _disposed) return;
+      chatting = false;
+      _cancelToken = null;
+      assistant.streaming = false;
+      raw = retry.raw;
+      if (raw.isEmpty) {
+        assistant.error = true;
+        assistant.content = '数量校正后未获取到结果，请重试';
+        _safeNotify();
+        return;
+      }
+      parsed = _parseForPhase(raw, phase);
+      if (parsed.result == null) {
+        assistant.error = true;
+        assistant.content = '数量校正后格式不正确：${parsed.error}';
+        assistant.apiContent = raw;
+        _safeNotify();
+        return;
+      }
+      result = parsed.result!;
+      mismatch = _countMismatch(
+        result,
+        phase: phase,
+        requestedMajorCount: requestedMajorCount,
+        requestedMinorCount: requestedMinorCount,
+      );
+      if (mismatch != null) {
+        assistant.error = true;
+        assistant.content = '模型没有按要求的数量输出：$mismatch。请再发一次或缩小范围';
+        assistant.apiContent = raw;
+        _safeNotify();
+        return;
+      }
+    }
 
     if (phase == 'minors' && confirmedMajors != null) {
       final gotMajors = result.events.where((e) => e.isMajor).toList();
@@ -406,6 +614,8 @@ class OutlineRestructureController extends ChangeNotifier {
     required List<OutlineRestructureMessage> history,
     required ({String apiKey, ChapterSetting chapterSetting}) settings,
     required OutlineRestructureMessage assistant,
+    int? requestedMajorCount,
+    int? requestedMinorCount,
   }) async {
     final int seq = ++_chatSeq;
     chatting = true;
@@ -420,6 +630,10 @@ class OutlineRestructureController extends ChangeNotifier {
       userInput: input,
       phase: phase,
       summary: _summary,
+      beforeMajorCount: _injectBeforeMajors,
+      afterMajorCount: _injectAfterMajors,
+      requestedMajorCount: requestedMajorCount,
+      requestedMinorCount: requestedMinorCount,
     );
     usage.beginRequest(
       estimatedTokens: requestMessages.fold<int>(
@@ -441,7 +655,9 @@ class OutlineRestructureController extends ChangeNotifier {
     try {
       await service.streamChat(
         apiKey: settings.apiKey,
-        apiParams: apiParams,
+        // 必须显式打开流式：ApiService 只有在 apiParams['stream'] == true 时才走
+        // SSE，否则会整段等非流式返回——界面上只有一个转圈，看不到思考与方案。
+        apiParams: {...apiParams, 'stream': true},
         messages: requestMessages,
         cancelToken: _cancelToken,
         onChunk: (chunk) {
