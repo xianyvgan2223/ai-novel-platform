@@ -9,9 +9,7 @@ import '../application/history_controller.dart';
 import '../application/chat_controller.dart'; // chatProvider
 import '../domain/chat_session.dart';
 import 'markdown_cleaner.dart';
-import '../../sync/application/sync_service.dart';
-import '../../sync/data/sync_store.dart';
-import '../../sync/presentation/sync_page.dart';
+import '../../database/presentation/database_page.dart';
 
 /// HistoryController Riverpod Provider
 final historyProvider = ChangeNotifierProvider<HistoryController>(
@@ -56,31 +54,10 @@ class HistoryDrawer extends ConsumerStatefulWidget {
 }
 
 class _HistoryDrawerState extends ConsumerState<HistoryDrawer> {
-  /// 数据同步状态
-  bool _syncing = false;
-  String _syncStatus = '';
-
   @override
   void initState() {
     super.initState();
     Future.microtask(() => ref.read(historyProvider).loadSessions());
-    _loadLastSyncTime();
-  }
-
-  Future<void> _loadLastSyncTime() async {
-    try {
-      final at = await SyncStore.getInt(SyncService.kLastSyncAtKey);
-      if (!mounted || at <= 0) return;
-      setState(() => _syncStatus = '上次同步 ${_formatSyncTime(at)}');
-    } catch (_) {
-      // 读不到就不显示，不影响使用
-    }
-  }
-
-  String _formatSyncTime(int ms) {
-    final d = DateTime.fromMillisecondsSinceEpoch(ms);
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
   }
 
   /// 收起抽屉（Drawer 是 Navigator 上的路由，pop 即关闭）
@@ -89,72 +66,13 @@ class _HistoryDrawerState extends ConsumerState<HistoryDrawer> {
     Navigator.of(context).pop();
   }
 
-  /// 一键同步：优先用已保存的地址；没配过就自动在局域网里找电脑
-  Future<void> _quickSync() async {
-    if (_syncing) return;
-    final p = context.palette;
-    final messenger = ScaffoldMessenger.of(context);
-    setState(() {
-      _syncing = true;
-      _syncStatus = '正在同步…';
-    });
-
-    try {
-      final report = await SyncService.quickSync(
-        deviceName: '我的手机',
-        onProgress: (message, {int? current, int? total}) {
-          if (!mounted) return;
-          setState(() {
-            _syncStatus = (current != null && total != null && total > 0)
-                ? '$message  ${((current / total) * 100).round()}%'
-                : message;
-          });
-        },
-      );
-      if (!mounted) return;
-      setState(() {
-        _syncStatus = report.finishedAt == null
-            ? ''
-            : '上次同步 ${_formatSyncTime(report.finishedAt!.millisecondsSinceEpoch)}';
-      });
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            '同步完成：${report.summary}',
-            style: TextStyle(color: p.onAccent),
-          ),
-          duration: const Duration(seconds: 4),
-          backgroundColor: p.success,
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _syncStatus = '');
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            SyncService.describeError(e),
-            style: TextStyle(color: p.onAccent),
-          ),
-          duration: const Duration(seconds: 8),
-          backgroundColor: p.danger,
-          action: SnackBarAction(
-            label: '同步设置',
-            textColor: p.onAccent,
-            onPressed: _openSyncPage,
-          ),
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _syncing = false);
-    }
-  }
-
-  /// 打开同步设置页：先收起抽屉再进入，避免返回时抽屉仍展开
-  void _openSyncPage() {
+  /// 打开数据库页：先收起抽屉再进入，避免返回时抽屉仍展开
+  void _openDatabasePage() {
     final navigator = Navigator.of(context);
     _closeDrawer();
-    navigator.push(MaterialPageRoute<void>(builder: (_) => const SyncPage()));
+    navigator.push(
+      MaterialPageRoute<void>(builder: (_) => const DatabasePage()),
+    );
   }
 
   Future<void> _onNewSession() async {
@@ -219,16 +137,9 @@ class _HistoryDrawerState extends ConsumerState<HistoryDrawer> {
                   ],
                 ),
         ),
-        // 底部固定的数据同步入口
+        // 底部固定的数据库入口
         Divider(height: 1, color: p.border),
-        SafeArea(
-          top: false,
-          child: _SyncEntry(
-            syncing: _syncing,
-            status: _syncStatus,
-            onTap: _quickSync,
-          ),
-        ),
+        SafeArea(top: false, child: _DatabaseEntry(onTap: _openDatabasePage)),
       ],
     );
   }
@@ -420,42 +331,30 @@ class _LoadMoreSessionsTile extends StatelessWidget {
   }
 }
 
-/// ─── 数据同步入口（放在汉堡菜单底部） ───
+/// ─── 数据库入口（放在汉堡菜单底部） ───
 
-class _SyncEntry extends StatelessWidget {
-  final bool syncing;
-  final String status;
+class _DatabaseEntry extends StatelessWidget {
   final VoidCallback onTap;
 
-  const _SyncEntry({
-    required this.syncing,
-    required this.status,
-    required this.onTap,
-  });
+  const _DatabaseEntry({required this.onTap});
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     return InkWell(
-      onTap: syncing ? null : onTap,
+      onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(
           children: [
-            syncing
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Icon(Icons.cloud_sync_outlined, size: 20, color: p.accent),
+            Icon(Icons.storage_rounded, size: 20, color: p.accent),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '整库同步',
+                    '数据库',
                     style: TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w500,
@@ -464,11 +363,8 @@ class _SyncEntry extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    status.isEmpty ? '与电脑双向同步整库数据' : status,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: status.isEmpty ? p.textTertiary : p.accent,
-                    ),
+                    '上传手机数据库，或拉取电脑上的备份',
+                    style: TextStyle(fontSize: 12, color: p.textTertiary),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),

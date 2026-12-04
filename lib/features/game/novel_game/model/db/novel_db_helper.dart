@@ -46,6 +46,20 @@ class NovelDbHelper {
 
   static Database? _database;
 
+  /// 数据库文件路径（整库上传 / 拉取时使用）。
+  static Future<String> get databasePath async {
+    final dbPath = await getDatabasesPath();
+    return join(dbPath, 'novel.db');
+  }
+
+  /// 关闭当前连接（导入数据库前必须先释放文件）。
+  static Future<void> closeDatabase() async {
+    if (_database != null) {
+      await _database!.close();
+      _database = null;
+    }
+  }
+
   Future<Database> get database async {
     if (_database != null) return _database!;
     _database = await _initDatabase();

@@ -10,7 +10,7 @@ import type {
   OutlineGeneratePayload, OutlineSplitPayload, OutlineSplitResult, PagedMeta, Row, Stats, SyncOverview,
   SyncRequestInfo, WriteResult, RagStatus, RagScene, RagJob, RagImportResult, RagSearchResult, RagImitateResult,
   RagJobSplitPayload, RagJobSummary, RagSettings, RagSettingsPayload, RagWindowDetail,
-  OutlineStagePayload, InspirationStreamPayload,
+  OutlineStagePayload, InspirationStreamPayload, DbSnapshot,
 } from './types';
 import type { StreamHandlers } from './client';
 
@@ -35,6 +35,13 @@ export const api = {
     uploadBinary<ImportReport>('/api/transfer/import?db=' + db + '&mode=' + mode, file),
   exportDb: (db: DbKey, sanitize: boolean) =>
     download('/api/transfer/export/' + db + '?sanitize=' + (sanitize ? '1' : '0'), db + '.db'),
+
+  // ── 手机上传的数据库快照 ──
+  dbSnapshots: () => get<{ snapshots: DbSnapshot[] }>('/api/db/list'),
+  deleteDbSnapshot: (id: string) =>
+    del<{ id: string; deleted: boolean }>('/api/db/' + encodeURIComponent(id)),
+  downloadDbSnapshot: (id: string, fileName: string) =>
+    download('/api/db/' + encodeURIComponent(id) + '/download', fileName),
 
   // ── 设备（每台设备一个独立数据槽位）──
   devices: () => get<DeviceList>('/api/sync/devices'),

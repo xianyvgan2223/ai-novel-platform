@@ -26,7 +26,7 @@ import '../../../core/db/data_manager.dart';
 import '../../../core/theme/app_palette.dart';
 import '../../../core/theme/theme_mode_controller.dart';
 import '../../../core/widgets/settings_kit.dart';
-import '../../sync/presentation/sync_page.dart';
+import '../../database/presentation/database_page.dart';
 import '../../update/presentation/update_changelog_page.dart';
 import '../../update/presentation/update_page.dart';
 import '../application/chat_controller.dart'; // chatProvider
@@ -148,10 +148,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
-  void _openSync() {
+  void _openDatabase() {
     Navigator.of(
       context,
-    ).push(MaterialPageRoute<void>(builder: (_) => const SyncPage()));
+    ).push(MaterialPageRoute<void>(builder: (_) => const DatabasePage()));
   }
 
   void _openUpdate() {
@@ -589,7 +589,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           const SettingsSectionHeader(
             icon: Icons.storage_rounded,
             title: '数据管理',
-            subtitle: '本地数据库备份、多端同步与 App 更新',
+            subtitle: '本地数据库备份、数据库上传 / 拉取与 App 更新',
           ),
           SettingsCard(
             children: [
@@ -611,12 +611,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 onTap: _onImport,
               ),
               SettingsActionRow(
-                icon: Icons.sync_rounded,
+                icon: Icons.storage_rounded,
                 iconColor: p.accent,
                 softColor: p.accentSoft,
-                title: '整库同步',
-                subtitle: '与电脑双向同步：手机整库上传，电脑修改也会回传',
-                onTap: _openSync,
+                title: '数据库',
+                subtitle: '上传手机数据库到电脑，或拉取电脑上的备份',
+                onTap: _openDatabase,
               ),
               SettingsActionRow(
                 icon: Icons.system_update_rounded,

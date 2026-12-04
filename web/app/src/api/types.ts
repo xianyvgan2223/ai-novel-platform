@@ -98,6 +98,18 @@ export interface DeviceList {
   legacyFiles?: { file: string; bytes: number }[];
 }
 
+/** 手机上传到服务端的整库 SQLite 快照 */
+export interface DbSnapshot {
+  id: string;
+  db: DbKey;
+  deviceId: string;
+  deviceName: string;
+  appVersion: string;
+  fileName: string;
+  size: number;
+  uploadedAt: number;
+}
+
 export interface ConflictInfo {
   id: number;
   deviceId: string;

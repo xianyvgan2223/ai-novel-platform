@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import type { Component } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import type { RouteLocationNormalizedLoaded } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
-  ChatDotRound, Collection, DataLine, Delete, Download, Expand, Fold, Grid, Iphone, MagicStick, Monitor, Moon,
-  Notebook, Refresh, RefreshRight, Sunny, VideoPlay, View,
+  ChatDotRound, Collection, DataLine, Delete, Download, Expand, Fold, Grid, MagicStick, Monitor, Moon,
+  Notebook, Refresh, Sunny, VideoPlay, View,
 } from '@element-plus/icons-vue';
 import { api, formatTime } from '@/api';
 import { useServerStore } from '@/stores/server';
@@ -18,6 +18,7 @@ import AgentPanel from '@/components/agent/AgentPanel.vue';
 const store = useServerStore();
 const agent = useAgentStore();
 const route = useRoute();
+const router = useRouter();
 
 /**
  * 这些页面可能正在流式生成：用 KeepAlive 保留组件实例，
@@ -150,79 +151,6 @@ function onSidebarResizeKey(event: KeyboardEvent) {
   }
 }
 
-/**
- * 「同步手机」：网页这边读的永远是服务端实时数据，不需要同步；
- * 需要同步的是手机 —— 但手机上的数据只有手机 App 自己能读写，
- * 所以这里是「请求」：记一条待办，手机 App 在前台时轮询领取并执行。
- *
- * 指定了设备时只请求那一台：它推上来的数据只会进它自己的槽位。
- */
-const phoneSyncBusy = ref(false);
-const phoneSyncHint = ref('');
-const phoneSyncPercent = ref<number | null>(null);
-/** 只让选中的设备响应（Web 控制台自己没法响应，所以不指定） */
-const syncTargetDevice = computed(() =>
-  activeDeviceId.value === 'web-console' ? '' : activeDeviceId.value,
-);
-
-async function syncPhone() {
-  if (phoneSyncBusy.value) return;
-  phoneSyncBusy.value = true;
-  phoneSyncHint.value = syncTargetDevice.value
-    ? '已请求 ' + syncTargetDevice.value + '，等待手机上确认…'
-    : '已请求，等待手机上确认…';
-  phoneSyncPercent.value = null;
-  try {
-    const request = await api.requestPhoneSync(syncTargetDevice.value);
-    const deadline = Date.now() + 120000;
-
-    while (Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      const status = await api.syncRequestStatus(request.id);
-      const progress = status.progress;
-
-      // 手机把进度实时写回服务端，这里直接显示
-      if (progress) {
-        phoneSyncHint.value = progress.message || '正在同步…';
-        phoneSyncPercent.value =
-          progress.current !== null && progress.total
-            ? Math.round((progress.current / progress.total) * 100)
-            : null;
-      }
-
-      if (status.status === 'claimed') {
-        if (!progress) phoneSyncHint.value = '手机已收到请求，等待手机上确认…';
-      } else if (status.status === 'done') {
-        phoneSyncHint.value = '';
-        phoneSyncPercent.value = null;
-        ElMessage.success('整库同步完成' + (status.result ? '：' + status.result : ''));
-        await Promise.all([store.refreshStats(), store.refreshOverview().catch(() => undefined)]);
-        return;
-      } else if (status.status === 'rejected') {
-        phoneSyncHint.value = '';
-        phoneSyncPercent.value = null;
-        ElMessage.warning('手机拒绝了本次同步，数据没有改动');
-        return;
-      } else if (status.status === 'failed') {
-        phoneSyncHint.value = '';
-        phoneSyncPercent.value = null;
-        ElMessage.error('整库同步失败' + (status.result ? '：' + status.result : ''));
-        return;
-      }
-    }
-
-    phoneSyncHint.value = '';
-    phoneSyncPercent.value = null;
-    ElMessage.warning('手机没有响应（120 秒）。请确认手机 App 正在运行，并在手机上点「同意同步」。');
-  } catch (err) {
-    phoneSyncHint.value = '';
-    phoneSyncPercent.value = null;
-    ElMessage.error(err instanceof Error ? err.message : String(err));
-  } finally {
-    phoneSyncBusy.value = false;
-  }
-}
-
 // ── 设备切换（数据隔离的核心入口）──
 
 const devicePickerOpen = ref(false);
@@ -277,7 +205,7 @@ const navItems = [
   { path: '/', label: '总览', icon: DataLine, match: (p: string) => p === '/' },
   { path: '/sessions', label: '对话会话', icon: ChatDotRound, match: (p: string) => p.startsWith('/sessions') },
   { path: '/browse', label: '数据浏览', icon: Grid, match: (p: string) => p.startsWith('/browse') },
-  { path: '/sync', label: '同步与备份', icon: RefreshRight, match: (p: string) => p.startsWith('/sync') },
+  { path: '/sync', label: '数据库', icon: Collection, match: (p: string) => p.startsWith('/sync') },
 ];
 
 /** 「查看已有大纲」：选作品页（intent=view）与具体作品的大纲查看页 */
@@ -451,11 +379,6 @@ onMounted(() => {
           <span v-if="store.stats" class="topbar-badge mono">seq {{ store.stats.deviceSeq }}</span>
         </div>
         <div class="topbar-right">
-          <span v-if="phoneSyncHint" class="sync-hint">
-            {{ phoneSyncHint }}
-            <span v-if="phoneSyncPercent !== null" class="sync-pct">{{ phoneSyncPercent }}%</span>
-          </span>
-
           <!-- 设备切换：数据按设备隔离，这里决定「现在看谁的数据」 -->
           <el-popover v-model:visible="devicePickerOpen" placement="bottom-end" :width="360" trigger="click">
             <template #reference>
@@ -523,11 +446,8 @@ onMounted(() => {
             <span class="dot" />
             {{ store.online ? '同步服务已连接' : '未连接同步服务' }}
           </div>
-          <el-tooltip
-            content="请求手机做一次整库同步：上传手机变化 + 拉回电脑上的修改（手机会弹窗确认）"
-            placement="bottom-end"
-          >
-            <el-button :loading="phoneSyncBusy" :icon="Iphone" @click="syncPhone">同步手机</el-button>
+          <el-tooltip content="查看手机上传的数据库备份" placement="bottom-end">
+            <el-button :icon="Collection" @click="router.push('/sync')">数据库</el-button>
           </el-tooltip>
           <el-tooltip content="重新拉取服务状态与表结构" placement="bottom-end">
             <el-button :loading="store.loading" :icon="Refresh" circle @click="store.bootstrap()" />

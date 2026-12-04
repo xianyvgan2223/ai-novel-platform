@@ -35,6 +35,7 @@ public class DeviceContextFilter extends OncePerRequestFilter {
             Pattern.compile("^/app/latest$"),
             Pattern.compile("^/app/download(/.*)?$"),
             Pattern.compile("^/app/upload$"),
+            Pattern.compile("^/db(/.*)?$"),
             Pattern.compile("^/catalog$"));
 
     private final AppProperties props;

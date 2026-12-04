@@ -155,7 +155,7 @@ export const router = createRouter({
       path: '/sync',
       name: 'sync',
       component: () => import('@/views/SyncView.vue'),
-      meta: { title: '同步与备份' },
+      meta: { title: '数据库' },
     },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],

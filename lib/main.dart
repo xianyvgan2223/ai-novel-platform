@@ -1,5 +1,6 @@
 /// lib/main.dart
 /// 应用入口 — 挂载 Riverpod ProviderScope，启动主对话页面
+library;
 
 import 'dart:async';
 
@@ -30,8 +31,6 @@ void main() async {
   _installDiagnostics();
   // 请求设备最高刷新率（如 120Hz），降低帧延迟
   await FlutterDisplayMode.setHighRefreshRate();
-  // 前台轮询：电脑（网页）点「同步手机」后自动执行，不用碰手机
-  SyncPoller.instance.start();
   // 先读一次本机主题偏好再启动，避免首帧亮色闪一下再切到深色
   String? themeRaw;
   try {
@@ -198,9 +197,8 @@ class _MyAppState extends ConsumerState<MyApp> {
   /// 生成状态本身在进程级会话里（OutlineGenerationPage 打开时自动挂回），
   /// 所以这里只负责导航，不传递任何生成数据。
   Future<void> _installOutlineNotificationHandler() async {
-    _outlineTapSubscription = OutlineBackgroundNotification.instance.onTap.listen(
-      (_) => _openOutlineGenerationPage(),
-    );
+    _outlineTapSubscription = OutlineBackgroundNotification.instance.onTap
+        .listen((_) => _openOutlineGenerationPage());
     final launchedByTap = await OutlineBackgroundNotification.instance
         .consumeLaunchTap();
     if (launchedByTap) _openOutlineGenerationPage();
@@ -246,7 +244,8 @@ class _MyAppState extends ConsumerState<MyApp> {
       (_) => _openOutlineListenPage(),
     );
     _listenActionSubscription = notification.onAction.listen(
-      (action) => OutlineListenSession.instance.handleNotificationAction(action),
+      (action) =>
+          OutlineListenSession.instance.handleNotificationAction(action),
     );
     // 媒体样式通知的系统 seekbar 被拖动后：按当前事件内相对进度跳到对应句子。
     // 这个动作不需要打开页面，直接转给后台会话里的 controller，手机在兜里也能调。
@@ -278,10 +277,8 @@ class _MyAppState extends ConsumerState<MyApp> {
         }
         navigator.push(
           MaterialPageRoute(
-            builder: (_) => OutlineListenPage(
-              outline: record,
-              fromNotification: true,
-            ),
+            builder: (_) =>
+                OutlineListenPage(outline: record, fromNotification: true),
           ),
         );
         _openingListenPage = false;
