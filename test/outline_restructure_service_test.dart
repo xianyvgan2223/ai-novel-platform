@@ -230,7 +230,9 @@ S: 概要甲。
       beforeMajorCount: 1,
       afterMajorCount: 1,
     );
-    expect(prompt, contains('必须正好输出 5 个大事件'));
+    expect(prompt, contains('数量偏好'));
+    expect(prompt, contains('5 个大事件'));
+    expect(prompt, contains('数量不是硬性要求'));
     expect(prompt, contains('最近'));
     expect(prompt, isNot(contains('更早')));
     expect(prompt, contains('下一'));
@@ -287,5 +289,50 @@ T: 只有标题
     expect(prompt, contains('【生成顺序】'));
     expect(prompt, contains('不得输出大事件'));
     expect(prompt.indexOf('【硬性边界】'), lessThan(prompt.indexOf('【重构范围】')));
+  });
+
+  test('大事件是完整事件，小事件由概要拆分并覆盖概要', () {
+    const scope = OutlineRestructureScope(
+      selectedLocalIds: [1, 2],
+      startEventIndex: 3,
+      endEventIndex: 4,
+      selectedEvents: [
+        OutlineRestructureEvent(isMajor: true, title: '甲', summary: '甲概要'),
+        OutlineRestructureEvent(isMajor: false, title: '乙', summary: '乙概要'),
+      ],
+      hasMajor: true,
+      parentMajor: null,
+      beforeMajors: [],
+      afterMajors: [],
+    );
+    final outline = OutlineRecord(title: '测试小说', genre: '都市');
+
+    final all = service.buildSystemPrompt(outline: outline, scope: scope);
+    expect(all, contains('【大事件 / 小事件的定义】'));
+    expect(all, contains('完整的事件'));
+    expect(all, contains('大事件的概要必须'));
+    expect(all, contains('拆分'));
+    expect(all, contains('完整覆盖'));
+    expect(all, contains('概要统领、细节拆分'));
+    expect(
+      all,
+      contains('同属一个大事件的小事件按顺序读下来，应当等价于该大事件的概要'),
+    );
+
+    final minors = service.buildSystemPrompt(
+      outline: outline,
+      scope: scope,
+      phase: 'minors',
+    );
+    expect(minors, contains('把每个大事件概要拆成若干小事件'));
+    expect(minors, contains('不能新增概要之外的重大剧情'));
+
+    final majors = service.buildSystemPrompt(
+      outline: outline,
+      scope: scope,
+      phase: 'majors',
+    );
+    expect(majors, contains('可以拆成几个小事件'));
+    expect(majors, isNot(contains('@@MINOR')));
   });
 }

@@ -12,7 +12,7 @@ import 'package:deepseekapp/features/novel_writing/shared/domain/chapter_setting
 import 'package:deepseekapp/features/novel_writing/shared/domain/outline_chapter.dart';
 import 'package:deepseekapp/features/novel_writing/shared/domain/outline_record.dart';
 
-/// 重构页的流式可见性：思考过程与方案草稿必须在生成过程中就逐字出现，
+/// 重构页的流式可见性：思考过程必须在生成过程中逐字出现，
 /// 并且请求必须真正走 SSE（`stream: true`），而不是整段等非流式返回。
 class _FakeService extends OutlineRestructureService {
   _FakeService(this.gate);
@@ -120,7 +120,7 @@ void main() {
     return c;
   }
 
-  testWidgets('生成过程中就能看到思考过程和方案草稿，且请求走流式', (tester) async {
+  testWidgets('生成过程中就能看到思考过程，且请求走流式', (tester) async {
     final edit = buildEdit();
     addTearDown(edit.dispose);
     final built = OutlineRestructureController.buildScope(edit);
@@ -152,7 +152,9 @@ void main() {
 
     unawaited(controller.send(controller.initialPrompt));
     await tester.pump();
-    await tester.pump();
+    // 流式分片通知按 ~66ms 合并，等节流 Timer 触发后再断言
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 120));
 
     expect(service.sawStreamFlag, isTrue);
     expect(find.textContaining('正在思考重构方案'), findsOneWidget);

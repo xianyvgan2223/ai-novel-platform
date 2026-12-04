@@ -38,6 +38,15 @@ class OutlineRestructureController extends ChangeNotifier {
   int _chatSeq = 0;
   bool _disposed = false;
 
+  /// 流式分片的通知节流。
+  ///
+  /// SSE 按 token / 小段返回，一次回答可能有几十上百次 onChunk；每次都
+  /// notify 会让整页（思考面板的长文本、消息列表）重新 build + 重新排版。
+  /// 这里把纯流式文本更新合并到约 15fps，开始 / 结束 / 报错 / 解析等状态
+  /// 变化仍由 [_safeNotify] 立即刷新。
+  Timer? _notifyTimer;
+  static const Duration _notifyInterval = Duration(milliseconds: 66);
+
   /// 当前对话是否开启大事件检查点 / 是否已经有检查点 / 是否已完成过检查点。
   bool _pauseAfterMajors = false;
   int? _checkpointMessageId;
@@ -333,24 +342,6 @@ class OutlineRestructureController extends ChangeNotifier {
     );
   }
 
-  String? _countMismatch(
-    OutlineRestructureResult result, {
-    required String phase,
-    required int? requestedMajorCount,
-    required int? requestedMinorCount,
-  }) {
-    if (phase != 'minors' &&
-        requestedMajorCount != null &&
-        result.majorCount != requestedMajorCount) {
-      return '要求 $requestedMajorCount 个大事件，实际 ${result.majorCount} 个';
-    }
-    if (requestedMinorCount != null &&
-        result.minorCount != requestedMinorCount) {
-      return '要求 $requestedMinorCount 个小事件，实际 ${result.minorCount} 个';
-    }
-    return null;
-  }
-
   /// 从用户本轮要求里解析「N 个大事件 / N 个小事件」。
   ///
   /// 只认明确带类型的数量，避免把「第 5 个事件」误当成数量要求。
@@ -506,68 +497,8 @@ class OutlineRestructureController extends ChangeNotifier {
     }
     var result = parsed.result!;
 
-    // 用户明确要求「5 个大事件 / 3 个小事件」时，模型偶尔只输出一个。
-    // 第一次数量不符时自动补一轮明确的校正请求，仍不符才报错。
-    var mismatch = _countMismatch(
-      result,
-      phase: phase,
-      requestedMajorCount: requestedMajorCount,
-      requestedMinorCount: requestedMinorCount,
-    );
-    if (mismatch != null) {
-      assistant.raw = '';
-      assistant.thinking = '';
-      assistant.stage = phase == 'minors' ? 'minors' : 'thinking';
-      assistant.streaming = true;
-      _safeNotify();
-      final correction =
-          '$text\n\n'
-          '【数量校正】上一轮结果不符合数量要求：$mismatch。'
-          '请重新输出完整结果，严格按用户要求的数量输出，不能少写。';
-      final retry = await _runRequest(
-        input: correction,
-        phase: phase,
-        history: history,
-        settings: settings,
-        assistant: assistant,
-        requestedMajorCount: requestedMajorCount,
-        requestedMinorCount: requestedMinorCount,
-      );
-      if (retry.cancelled || _disposed) return;
-      chatting = false;
-      _cancelToken = null;
-      assistant.streaming = false;
-      raw = retry.raw;
-      if (raw.isEmpty) {
-        assistant.error = true;
-        assistant.content = '数量校正后未获取到结果，请重试';
-        _safeNotify();
-        return;
-      }
-      parsed = _parseForPhase(raw, phase);
-      if (parsed.result == null) {
-        assistant.error = true;
-        assistant.content = '数量校正后格式不正确：${parsed.error}';
-        assistant.apiContent = raw;
-        _safeNotify();
-        return;
-      }
-      result = parsed.result!;
-      mismatch = _countMismatch(
-        result,
-        phase: phase,
-        requestedMajorCount: requestedMajorCount,
-        requestedMinorCount: requestedMinorCount,
-      );
-      if (mismatch != null) {
-        assistant.error = true;
-        assistant.content = '模型没有按要求的数量输出：$mismatch。请再发一次或缩小范围';
-        assistant.apiContent = raw;
-        _safeNotify();
-        return;
-      }
-    }
-
+    // 数量只是偏好，不是硬性要求：模型按剧情需要少给几个也照常采用，
+    // 不再为了凑数重发一轮（重发会清空思考、看起来像「思考完又重来」）。
     if (phase == 'minors' && confirmedMajors != null) {
       final gotMajors = result.events.where((e) => e.isMajor).toList();
       var sameMajors = gotMajors.length == confirmedMajors.length;
@@ -685,7 +616,7 @@ class OutlineRestructureController extends ChangeNotifier {
             assistant.thinking += reasoning;
             if (assistant.raw.trim().isEmpty) assistant.stage = 'thinking';
           }
-          _safeNotify();
+          _scheduleNotify();
         },
         onDone: () {},
         onError: (msg) {
@@ -755,12 +686,25 @@ class OutlineRestructureController extends ChangeNotifier {
   bool get canStart => !chatting && error.isEmpty;
 
   void _safeNotify() {
+    _notifyTimer?.cancel();
+    _notifyTimer = null;
     if (!_disposed) notifyListeners();
+  }
+
+  /// 流式分片的合并通知：最多约 15fps；已有待触发的通知时不重复排队。
+  void _scheduleNotify() {
+    if (_disposed || _notifyTimer != null) return;
+    _notifyTimer = Timer(_notifyInterval, () {
+      _notifyTimer = null;
+      if (!_disposed) notifyListeners();
+    });
   }
 
   @override
   void dispose() {
     _disposed = true;
+    _notifyTimer?.cancel();
+    _notifyTimer = null;
     _cancelToken?.cancel();
     super.dispose();
   }

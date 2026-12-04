@@ -506,117 +506,122 @@ class _OutlineRestructurePageState extends State<OutlineRestructurePage> {
         }
         return Align(
           alignment: Alignment.centerLeft,
-          child: Container(
-            margin: const EdgeInsets.only(bottom: 10, right: 16),
-            padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
-            decoration: BoxDecoration(
-              color: p.bubbleAssistant,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: msg.hasResult ? p.borderStrong : p.border,
+          child: RepaintBoundary(
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 10, right: 16),
+              padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
+              decoration: BoxDecoration(
+                color: p.bubbleAssistant,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: msg.hasResult ? p.borderStrong : p.border,
+                ),
               ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (msg.streaming)
-                  _buildStreaming(msg)
-                else if (msg.error)
-                  Text(
-                    msg.content,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      height: 1.55,
-                      color: p.danger,
-                    ),
-                  )
-                else if (msg.hasResult) ...[
-                  Text(
-                    msg.awaitingMajors
-                        ? '大事件检查点 · 修改后继续'
-                        : '重构方案 · ${msg.content}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: p.accent,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  if ((msg.result!.plan.trim().isNotEmpty
-                          ? msg.result!.plan
-                          : msg.thinking)
-                      .trim()
-                      .isNotEmpty) ...[
-                    _buildPlanCard(
-                      msg.result!.plan.trim().isNotEmpty
-                          ? msg.result!.plan
-                          : msg.thinking,
-                    ),
-                    // 方案和思考都有时把思考收进可展开面板，生成完也能回看。
-                    if (msg.result!.plan.trim().isNotEmpty &&
-                        msg.thinking.trim().isNotEmpty)
-                      _CollapsiblePanel(
-                        label: '思考过程（${msg.thinking.characters.length} 字）',
-                        icon: Icons.psychology_outlined,
-                        text: msg.thinking,
-                        background: p.surfaceMuted,
-                        defaultExpanded: false,
-                        selectable: true,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (msg.streaming)
+                    _buildStreaming(msg)
+                  else if (msg.error)
+                    Text(
+                      msg.content,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.55,
+                        color: p.danger,
                       ),
-                    const SizedBox(height: 8),
-                  ],
-                  if (msg.awaitingMajors)
-                    _MajorCheckpointEditor(
-                      key: ValueKey('checkpoint-${msg.id}'),
-                      majors: msg.result!.events,
-                      busy: _controller.chatting,
-                      onContinue: (majors) =>
-                          _controller.continueWithMajors(msg.id, majors),
                     )
-                  else ...[
-                    _buildCandidate(msg.result!),
-                    if (msg.canApply) ...[
+                  else if (msg.hasResult) ...[
+                    Text(
+                      msg.awaitingMajors
+                          ? '大事件检查点 · 修改后继续'
+                          : '重构方案 · ${msg.content}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: p.accent,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    if ((msg.result!.plan.trim().isNotEmpty
+                            ? msg.result!.plan
+                            : msg.thinking)
+                        .trim()
+                        .isNotEmpty) ...[
+                      _buildPlanCard(
+                        msg.result!.plan.trim().isNotEmpty
+                            ? msg.result!.plan
+                            : msg.thinking,
+                      ),
+                      // 方案和思考都有时把思考收进可展开面板，生成完也能回看。
+                      if (msg.result!.plan.trim().isNotEmpty &&
+                          msg.thinking.trim().isNotEmpty)
+                        _CollapsiblePanel(
+                          label: '思考过程（${msg.thinking.characters.length} 字）',
+                          icon: Icons.psychology_outlined,
+                          text: msg.thinking,
+                          background: p.surfaceMuted,
+                          defaultExpanded: false,
+                          selectable: true,
+                        ),
                       const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          TextButton.icon(
-                            onPressed: msg.streaming
-                                ? null
-                                : () => _select(msg),
-                            icon: const Icon(
-                              Icons.check_circle_outline,
-                              size: 15,
-                            ),
-                            label: Text(msg.applied ? '已应用，再次选择' : '选择这一版'),
-                            style: TextButton.styleFrom(
-                              foregroundColor: p.accent,
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4,
+                    ],
+                    if (msg.awaitingMajors)
+                      _MajorCheckpointEditor(
+                        key: ValueKey('checkpoint-${msg.id}'),
+                        majors: msg.result!.events,
+                        busy: _controller.chatting,
+                        onContinue: (majors) =>
+                            _controller.continueWithMajors(msg.id, majors),
+                      )
+                    else ...[
+                      _buildCandidate(msg.result!),
+                      if (msg.canApply) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            TextButton.icon(
+                              onPressed: msg.streaming
+                                  ? null
+                                  : () => _select(msg),
+                              icon: const Icon(
+                                Icons.check_circle_outline,
+                                size: 15,
+                              ),
+                              label: Text(msg.applied ? '已应用，再次选择' : '选择这一版'),
+                              style: TextButton.styleFrom(
+                                foregroundColor: p.accent,
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                ),
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                    ] else
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Text(
-                          '大事件已确认，正在补小事件…',
-                          style: TextStyle(fontSize: 11, color: p.textTertiary),
+                          ],
                         ),
+                      ] else
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Text(
+                            '大事件已确认，正在补小事件…',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: p.textTertiary,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ] else
+                    SelectableText(
+                      msg.content,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.55,
+                        color: p.textSecondary,
                       ),
-                  ],
-                ] else
-                  SelectableText(
-                    msg.content,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      height: 1.55,
-                      color: p.textSecondary,
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         );
@@ -635,7 +640,6 @@ class _OutlineRestructurePageState extends State<OutlineRestructurePage> {
       _ => '正在生成重构方案…',
     };
     final elapsed = _elapsedLabel;
-    final preview = _streamPreview(msg.raw);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -655,7 +659,7 @@ class _OutlineRestructurePageState extends State<OutlineRestructurePage> {
             ),
             if (msg.raw.trim().isNotEmpty)
               Text(
-                '已接收 ${msg.raw.characters.length} 字',
+                '已接收 ${msg.raw.length} 字',
                 style: TextStyle(fontSize: 10.5, color: p.textTertiary),
               ),
           ],
@@ -671,22 +675,11 @@ class _OutlineRestructurePageState extends State<OutlineRestructurePage> {
         if (msg.thinking.trim().isNotEmpty) ...[
           const SizedBox(height: 6),
           _CollapsiblePanel(
-            label: '思考过程 · ${msg.thinking.characters.length} 字',
+            label: '思考过程 · ${msg.thinking.length} 字',
             icon: Icons.psychology_outlined,
-            text: msg.thinking,
+            text: _streamingThinkingText(msg.thinking),
             background: p.surfaceMuted,
             // 生成中默认展开，实时看到思考；箭头可以随时收起。
-            defaultExpanded: true,
-            stickToBottom: true,
-          ),
-        ],
-        if (preview.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          _CollapsiblePanel(
-            label: msg.raw.contains('@@PLAN') ? '重构方案草稿' : '生成内容草稿',
-            icon: Icons.lightbulb_outline,
-            text: preview,
-            background: p.surface,
             defaultExpanded: true,
             stickToBottom: true,
           ),
@@ -695,64 +688,20 @@ class _OutlineRestructurePageState extends State<OutlineRestructurePage> {
     );
   }
 
-  /// 流式过程中的可见预览：把 DSL 的 T:/S: 行转成「大事件/小事件」文本，
-  /// 让用户在大事件 / 小事件生成时就能看到当前方案，而不是只有一个转圈。
-  /// 模型还没输出结构化标记时，退化为展示原文末尾，保证一定有内容在动。
-  String _streamPreview(String raw) {
-    final events = <String>[];
-    final plan = <String>[];
-    var inPlan = false;
-    var type = '';
-    for (final line in raw.split('\n')) {
-      final t = line.trim();
-      if (t == '@@PLAN') {
-        inPlan = true;
-        continue;
-      }
-      if (t == '@@MAJOR') {
-        inPlan = false;
-        type = '大事件';
-        continue;
-      }
-      if (t == '@@MINOR') {
-        inPlan = false;
-        type = '小事件';
-        continue;
-      }
-      if (t == '@@END') continue;
-      if (inPlan) {
-        if (t.startsWith('P:') || t.startsWith('P：')) {
-          plan.add(t.substring(2).trim());
-        } else if (t.startsWith('P') && t.length > 2) {
-          // 流式时偶尔只收到半行标记，先按内容展示，避免闪空
-          plan.add(t.substring(1).trim());
-        } else if (t.isNotEmpty) {
-          plan.add(t);
-        }
-        continue;
-      }
-      if (t.startsWith('T:')) {
-        events.add('$type：${t.substring(2).trim()}');
-      } else if (t.startsWith('S:') && events.isNotEmpty) {
-        final s = t.substring(2).trim();
-        if (s.isNotEmpty) events[events.length - 1] += '\n  $s';
-      }
+  /// 流式期间思考只渲染**末尾一段**：
+  /// 1 万字的 Text 每 66ms 重建时会整段重新排版，是长思考卡顿的主要原因；
+  /// 只保留最近 [maxChars] 字，排版量固定，生成结束后再显示全文（可展开）。
+  static const int _streamingThinkingMaxChars = 1800;
+
+  String _streamingThinkingText(String text) {
+    if (!_controller.chatting || text.length <= _streamingThinkingMaxChars) {
+      return text;
     }
-    final parts = <String>[];
-    if (plan.isNotEmpty) parts.add('重构方案：\n${plan.join('\n')}');
-    if (events.isNotEmpty) {
-      // 只展示最近几项，避免长段生成把气泡撑爆；完整结果在结束后展示。
-      final start = events.length > 4 ? events.length - 4 : 0;
-      parts.add(events.sublist(start).join('\n\n'));
-    }
-    if (parts.isEmpty) {
-      // 没有可识别的结构（模型还在铺垫 / 格式漂移）时展示原文末尾，
-      // 让流式输出始终可见。
-      final tail = raw.trim();
-      if (tail.isEmpty) return '';
-      return tail.length > 400 ? '…${tail.substring(tail.length - 400)}' : tail;
-    }
-    return parts.join('\n\n');
+    var start = text.length - _streamingThinkingMaxChars;
+    // 不要把 emoji / 生僻字的代理对从中间切开
+    final unit = text.codeUnitAt(start);
+    if (unit >= 0xDC00 && unit <= 0xDFFF) start--;
+    return '…\n${text.substring(start)}';
   }
 
   Widget _buildPlanCard(String plan) {
