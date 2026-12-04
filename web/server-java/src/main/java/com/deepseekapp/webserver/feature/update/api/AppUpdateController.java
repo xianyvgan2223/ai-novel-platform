@@ -11,6 +11,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -48,6 +49,22 @@ public class AppUpdateController {
             throw new ApiException(400, "暂只支持 Android");
         }
         return Api.ok(service.latest(versionCode));
+    }
+
+    /** 发布目录里的全部版本包（含大小、时间、是否为当前最新）。 */
+    @GetMapping("/api/app/releases")
+    public Map<String, Object> releases() {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("releases", service.releases());
+        return Api.ok(data);
+    }
+
+    /** 删除一个历史版本包；当前最新包不允许删除。 */
+    @DeleteMapping("/api/app/releases/{fileName}")
+    public Map<String, Object> deleteRelease(@PathVariable String fileName,
+                                             HttpServletRequest request) {
+        requireAdmin(request);
+        return Api.ok(service.deleteRelease(fileName));
     }
 
     @GetMapping("/api/app/download/{fileName}")

@@ -98,6 +98,16 @@ export interface DeviceList {
   legacyFiles?: { file: string; bytes: number }[];
 }
 
+/** 服务端 app-update 目录里的 Release APK */
+export interface AppRelease {
+  fileName: string;
+  versionName: string;
+  size: number;
+  modifiedAt: number;
+  isLatest: boolean;
+  versionCode?: number;
+}
+
 /** 手机上传到服务端的整库 SQLite 快照 */
 export interface DbSnapshot {
   id: string;

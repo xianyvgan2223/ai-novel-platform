@@ -206,6 +206,7 @@ const navItems = [
   { path: '/sessions', label: '对话会话', icon: ChatDotRound, match: (p: string) => p.startsWith('/sessions') },
   { path: '/browse', label: '数据浏览', icon: Grid, match: (p: string) => p.startsWith('/browse') },
   { path: '/sync', label: '数据库', icon: Collection, match: (p: string) => p.startsWith('/sync') },
+  { path: '/releases', label: '版本包', icon: Download, match: (p: string) => p.startsWith('/releases') },
 ];
 
 /** 「查看已有大纲」：选作品页（intent=view）与具体作品的大纲查看页 */

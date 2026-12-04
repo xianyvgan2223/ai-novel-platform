@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.util.UriUtils;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -16,7 +17,10 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
@@ -111,6 +115,75 @@ public class AppUpdateService {
         Path apk = resolveApk(file);
         CachedHash hash = hashOf(apk);
         return new DownloadFile(apk, file, hash.size(), hash.sha256());
+    }
+
+    /** 发布目录里的全部 APK（新→旧），带大小与是否为当前最新。 */
+    public List<Map<String, Object>> releases() {
+        Path dir = props.appUpdateDirPath();
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (!Files.isDirectory(dir)) {
+            return out;
+        }
+        Map<String, Object> latestMeta = null;
+        try {
+            latestMeta = readLatestMeta();
+        } catch (Exception ignored) {
+            // latest.json 坏了也允许查看历史包
+        }
+        String latestFile = latestMeta == null ? "" : str(latestMeta.get("file"));
+        String finalLatestFile = latestFile;
+        Map<String, Object> finalLatestMeta = latestMeta;
+        try (var files = Files.list(dir)) {
+            files.filter((path) -> path.getFileName().toString().toLowerCase().endsWith(".apk")
+                            && Files.isRegularFile(path))
+                    .forEach((path) -> {
+                        try {
+                            String fileName = path.getFileName().toString();
+                            Map<String, Object> item = new LinkedHashMap<>();
+                            item.put("fileName", fileName);
+                            item.put("versionName", versionFromFileName(fileName));
+                            item.put("size", Files.size(path));
+                            item.put("modifiedAt", Files.getLastModifiedTime(path).toMillis());
+                            item.put("isLatest", fileName.equals(finalLatestFile));
+                            if (fileName.equals(finalLatestFile) && finalLatestMeta != null) {
+                                item.put("versionCode", longValue(finalLatestMeta.get("versionCode"), 0));
+                            }
+                            out.add(item);
+                        } catch (Exception ignored) {
+                            // 单个文件读不了不影响其它包
+                        }
+                    });
+        } catch (Exception e) {
+            throw new ApiException(500, "读取版本包列表失败：" + e.getMessage());
+        }
+        out.sort(Comparator.comparingLong((Map<String, Object> item) ->
+                longValue(item.get("modifiedAt"), 0)).reversed());
+        return out;
+    }
+
+    /** 删除一个历史 APK；当前 latest.json 指向的包不允许删除。 */
+    public Map<String, Object> deleteRelease(String fileName) {
+        synchronized (publishLock) {
+            Path apk = resolveApk(fileName);
+            Map<String, Object> meta = readLatestMeta();
+            String latestFile = meta == null ? "" : str(meta.get("file"));
+            if (fileName.equals(latestFile)) {
+                throw new ApiException(400, "当前最新版本不能删除，请先发布新版本");
+            }
+            long size;
+            try {
+                size = Files.size(apk);
+                Files.delete(apk);
+                hashCache.remove(apk.toString());
+            } catch (IOException e) {
+                throw new ApiException(500, "删除 APK 失败：" + e.getMessage());
+            }
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("fileName", fileName);
+            data.put("deleted", true);
+            data.put("freedBytes", size);
+            return data;
+        }
     }
 
     /** 上传并发布新 APK；返回最新版本信息 */
@@ -218,6 +291,17 @@ public class AppUpdateService {
             sb.append(Character.forDigit(b & 0xF, 16));
         }
         return sb.toString();
+    }
+
+    private static String versionFromFileName(String fileName) {
+        String name = fileName;
+        if (name.toLowerCase().endsWith(".apk")) {
+            name = name.substring(0, name.length() - 4);
+        }
+        if (name.toLowerCase().startsWith("deepseekapp-")) {
+            name = name.substring("deepseekapp-".length());
+        }
+        return name.isEmpty() ? fileName : name;
     }
 
     private static String str(Object value) {

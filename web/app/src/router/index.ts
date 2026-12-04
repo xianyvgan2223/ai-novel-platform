@@ -128,6 +128,12 @@ export const router = createRouter({
       meta: { title: '下载' },
     },
     {
+      path: '/releases',
+      name: 'releases',
+      component: () => import('@/views/ReleasesView.vue'),
+      meta: { title: '版本包' },
+    },
+    {
       path: '/writing/bili',
       redirect: '/bili',
     },
