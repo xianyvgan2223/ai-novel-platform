@@ -215,7 +215,7 @@ class _HistoryDrawerState extends ConsumerState<HistoryDrawer> {
                     // 「新建对话」始终可用，没有历史会话时也能新建
                     _NewSessionButton(onTap: _onNewSession),
                     Divider(height: 1, color: p.border),
-                    Expanded(child: _buildSessionList(historyCtrl.sessions)),
+                    Expanded(child: _buildSessionList(historyCtrl)),
                   ],
                 ),
         ),
@@ -269,8 +269,9 @@ class _HistoryDrawerState extends ConsumerState<HistoryDrawer> {
     );
   }
 
-  Widget _buildSessionList(List<ChatSession> sessions) {
+  Widget _buildSessionList(HistoryController historyCtrl) {
     final p = context.palette;
+    final sessions = historyCtrl.sessions;
     if (sessions.isEmpty) {
       return Center(
         child: Text(
@@ -280,12 +281,37 @@ class _HistoryDrawerState extends ConsumerState<HistoryDrawer> {
       );
     }
 
+    final showLoadMore = historyCtrl.hasMore || historyCtrl.isLoadingMore;
+    // 已经翻过页且到底时给一句收尾提示；只有一页时不显示，避免啰嗦。
+    final showEndHint =
+        !showLoadMore && sessions.length >= HistoryController.pageSize;
+
     return ListView.separated(
       padding: const EdgeInsets.symmetric(vertical: 8),
-      itemCount: sessions.length,
+      itemCount: sessions.length + (showLoadMore || showEndHint ? 1 : 0),
       separatorBuilder: (_, _) =>
           Divider(height: 1, indent: 16, color: p.border),
       itemBuilder: (context, index) {
+        if (index >= sessions.length) {
+          if (showLoadMore) {
+            return _LoadMoreSessionsTile(
+              loading: historyCtrl.isLoadingMore,
+              loadedCount: sessions.length,
+              onTap: historyCtrl.isLoadingMore
+                  ? null
+                  : () => historyCtrl.loadMore(),
+            );
+          }
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 18),
+            child: Center(
+              child: Text(
+                '已显示全部 ${sessions.length} 条会话',
+                style: TextStyle(fontSize: 11.5, color: p.textTertiary),
+              ),
+            ),
+          );
+        }
         final session = sessions[index];
         return _SessionTile(
           session: session,
@@ -332,6 +358,64 @@ class _HistoryDrawerState extends ConsumerState<HistoryDrawer> {
           ],
         );
       },
+    );
+  }
+}
+
+/// ─── 加载更多历史会话 ───
+
+/// 会话列表最下方的「加载更多」按钮：每次追加 [HistoryController.pageSize] 条。
+class _LoadMoreSessionsTile extends StatelessWidget {
+  final bool loading;
+  final int loadedCount;
+  final VoidCallback? onTap;
+
+  const _LoadMoreSessionsTile({
+    required this.loading,
+    required this.loadedCount,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return InkWell(
+      onTap: loading ? null : onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (loading)
+              SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: p.accent,
+                ),
+              )
+            else
+              Icon(Icons.expand_more_rounded, size: 20, color: p.accent),
+            const SizedBox(width: 8),
+            Text(
+              loading ? '正在加载…' : '加载更多历史会话',
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w500,
+                color: p.accent,
+              ),
+            ),
+            if (!loading) ...[
+              const SizedBox(width: 8),
+              Text(
+                '已加载 $loadedCount 条',
+                style: TextStyle(fontSize: 11, color: p.textTertiary),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

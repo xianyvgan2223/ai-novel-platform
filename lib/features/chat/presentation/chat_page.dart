@@ -16,6 +16,7 @@ import 'settings_page.dart';
 import 'session_setting_page.dart';
 import 'markdown_cleaner.dart';
 import '../../novel_writing/novel_writing_page.dart';
+import '../../reader/presentation/reader_library_page.dart';
 import 'widgets/message_bubble.dart';
 import 'widgets/streaming_markdown.dart';
 import '../../game/game_hub_page.dart';
@@ -628,6 +629,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
           elevation: 2,
           onSelected: (value) {
             switch (value) {
+              case 'reader':
+                _pushPage(const ReaderLibraryPage());
               case 'settings':
                 // 带名字推入：设置页右上角全是控件，全局悬浮球要在这页隐藏。
                 _openSettings();
@@ -636,6 +639,20 @@ class _ChatPageState extends ConsumerState<ChatPage> {
             }
           },
           itemBuilder: (context) => [
+            PopupMenuItem(
+              value: 'reader',
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.menu_book_outlined,
+                    size: 18,
+                    color: p.textSecondary,
+                  ),
+                  SizedBox(width: 8),
+                  Text('阅读', style: TextStyle(fontSize: 13)),
+                ],
+              ),
+            ),
             PopupMenuItem(
               value: 'settings',
               child: Row(

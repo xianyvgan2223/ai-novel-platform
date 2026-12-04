@@ -168,6 +168,15 @@ function isTableStart(lines: string[], index: number): boolean {
   return separator.every((cell) => TABLE_SEPARATOR_CELL.test(cell.trim()));
 }
 
+/** 空行之后如果还是同类列表项，列表应当继续；否则才收尾。 */
+function continuesList(lines: string[], from: number, kind: 'ul' | 'ol'): boolean {
+  for (let j = from; j < lines.length; j += 1) {
+    if (!lines[j].trim()) continue;
+    return kind === 'ul' ? BULLET.test(lines[j]) : ORDERED.test(lines[j]);
+  }
+  return false;
+}
+
 function isTableBodyLine(line: string): boolean {
   const value = line.trim();
   if (!value || !value.includes('|')) return false;
@@ -221,6 +230,11 @@ export function parseMarkdown(src: string): Block[] {
 
     if (!line.trim()) {
       flushPara();
+      // 列表项之间的空行不能把列表拆开：拆开后每项各自成一个 <ol>，序号会全部从 1 重新开始
+      if (list && continuesList(lines, i + 1, list.kind)) {
+        i += 1;
+        continue;
+      }
       flushList();
       i += 1;
       continue;

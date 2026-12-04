@@ -1,16 +1,25 @@
 /// lib/services/chat_session_service.dart
 /// chat_sessions 会话表 CRUD 服务
+library;
 
 import '../domain/chat_session.dart';
 import '../../../core/db/database_helper.dart';
 
 class ChatSessionService {
-  /// 查询全部会话，按创建时间倒序
-  static Future<List<ChatSession>> getAllSessions() async {
+  /// 分页查询会话，按创建时间倒序。
+  ///
+  /// 历史抽屉只按页取需要展示的条数，避免一次把所有会话都读进内存并全部构建。
+  /// 排序补上 id，保证同一秒创建的会话分页时顺序稳定、不会跨页重复 / 漏项。
+  static Future<List<ChatSession>> getSessionsPage({
+    required int offset,
+    required int limit,
+  }) async {
     final db = await DatabaseHelper.database;
     final results = await db.query(
       'chat_sessions',
-      orderBy: 'create_time DESC',
+      orderBy: 'create_time DESC, id DESC',
+      limit: limit,
+      offset: offset,
     );
     return results.map((r) => ChatSession.fromMap(r)).toList();
   }

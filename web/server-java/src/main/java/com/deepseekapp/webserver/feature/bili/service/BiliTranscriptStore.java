@@ -131,6 +131,83 @@ public class BiliTranscriptStore {
         }
     }
 
+    /** 词替换后回写正文：只更新这一条记录，同步索引里的字数。 */
+    public Map<String, Object> updateText(String id, String text) {
+        synchronized (lock) {
+            String safe = safeId(id);
+            if (!Files.isRegularFile(file(safe))) {
+                throw new ApiException(404, "这条文稿不存在或已被删除");
+            }
+            String body = text == null ? "" : text;
+            try {
+                Map<String, Object> record = Json.MAPPER.readValue(
+                        Files.readString(file(safe), StandardCharsets.UTF_8),
+                        new TypeReference<Map<String, Object>>() {
+                        });
+                record.put("text", body);
+                record.put("chars", body.length());
+                record.put("updatedAt", System.currentTimeMillis());
+                writeAtomic(file(safe), Json.write(record));
+                List<Map<String, Object>> index = readIndex();
+                for (Map<String, Object> item : index) {
+                    if (safe.equals(string(item.get("id")))) {
+                        item.put("chars", body.length());
+                    }
+                }
+                writeIndex(index);
+                // 返回含正文的完整记录：前端替换后直接用它刷新预览
+                return normalizeMeta(record);
+            } catch (ApiException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new ApiException(500, "保存替换结果失败：" + e.getMessage());
+            }
+        }
+    }
+
+    /* ── AI 对话记录 ── */
+
+    /** 读取这条文稿之前的 AI 对话（没有时返回空列表）。 */
+    public List<Map<String, Object>> chatHistory(String id) {
+        Map<String, Object> record = get(id);
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (record.get("chatHistory") instanceof List<?> list) {
+            for (Object item : list) {
+                if (!(item instanceof Map<?, ?> map)) {
+                    continue;
+                }
+                Map<String, Object> turn = new LinkedHashMap<>();
+                turn.put("role", "assistant".equals(string(map.get("role"))) ? "assistant" : "user");
+                turn.put("content", map.get("content") == null ? "" : String.valueOf(map.get("content")));
+                out.add(turn);
+            }
+        }
+        return out;
+    }
+
+    /** 保存 AI 对话记录；只写正文文件，不进入索引，列表不会因此变重。 */
+    public void saveChatHistory(String id, List<Map<String, Object>> turns) {
+        synchronized (lock) {
+            String safe = safeId(id);
+            if (!Files.isRegularFile(file(safe))) {
+                throw new ApiException(404, "这条文稿不存在或已被删除");
+            }
+            try {
+                Map<String, Object> record = Json.MAPPER.readValue(
+                        Files.readString(file(safe), StandardCharsets.UTF_8),
+                        new TypeReference<Map<String, Object>>() {
+                        });
+                record.put("chatHistory", turns == null ? List.of() : turns);
+                record.put("updatedAt", System.currentTimeMillis());
+                writeAtomic(file(safe), Json.write(record));
+            } catch (ApiException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new ApiException(500, "保存对话记录失败：" + e.getMessage());
+            }
+        }
+    }
+
     /* ── 文件夹 ── */
 
     public List<Map<String, Object>> folders() {

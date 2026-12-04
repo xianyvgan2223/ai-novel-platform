@@ -1,5 +1,6 @@
 package com.deepseekapp.webserver;
 
+import com.deepseekapp.webserver.config.AppProperties;
 import com.deepseekapp.webserver.usb.UsbTunnel;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -29,10 +30,11 @@ public class WebServerApplication {
      * 环境变量优先级最高，其次才是 .env。
      */
     private static void loadDotEnv() {
-        String userDir = System.getProperty("user.dir");
+        // 以模块目录为基准，从仓库根启动也能找到 web/server/.env
+        Path base = AppProperties.baseDir();
         List<Path> candidates = List.of(
-                Path.of(userDir, "..", "server", ".env"),
-                Path.of(userDir, ".env"));
+                base.resolve(".env"),
+                base.resolve("..").resolve("server").resolve(".env"));
         for (Path candidate : candidates) {
             if (!Files.isRegularFile(candidate)) {
                 continue;

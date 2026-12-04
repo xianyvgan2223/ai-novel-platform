@@ -3,6 +3,7 @@ package com.deepseekapp.webserver.config;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 @Component
@@ -407,11 +408,41 @@ public class AppProperties {
         return (long) maxUploadMb * 1024L * 1024L;
     }
 
+    /**
+     * Java 进程的工作目录由启动方式决定（IDE 常从仓库根启动），
+     * 这里按 class 所在位置推断模块目录（web/server-java），
+     * 让 {@code ../server/data}、{@code ../app/dist} 这类相对配置不随启动目录漂移。
+     */
+    public static Path baseDir() {
+        String userDir = System.getProperty("user.dir");
+        try {
+            Path location = Path.of(AppProperties.class.getProtectionDomain()
+                    .getCodeSource().getLocation().toURI());
+            if (Files.isRegularFile(location)) {
+                // 打包产物：target/web-server-x.jar 或任意部署目录
+                location = location.getParent();
+            }
+            if (location != null
+                    && "classes".equals(String.valueOf(location.getFileName()))
+                    && location.getParent() != null
+                    && "target".equals(String.valueOf(location.getParent().getFileName()))) {
+                // IDE 编译输出目录：target/classes
+                return location.getParent().getParent();
+            }
+            if (location != null && "target".equals(String.valueOf(location.getFileName()))) {
+                return location.getParent();
+            }
+            return location != null ? location : Path.of(userDir);
+        } catch (Exception e) {
+            return Path.of(userDir);
+        }
+    }
+
     private Path resolve(String value) {
         Path path = Path.of(value);
         if (path.isAbsolute()) {
             return path.normalize();
         }
-        return Path.of(System.getProperty("user.dir")).resolve(path).normalize();
+        return baseDir().resolve(path).normalize();
     }
 }

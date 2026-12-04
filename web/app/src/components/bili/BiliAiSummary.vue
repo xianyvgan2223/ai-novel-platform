@@ -77,7 +77,45 @@ function collapseThinkingSoon(turn: AiTurn): void {
   }, 1100);
 }
 
-watch(() => props.transcriptId, resetChat);
+/** 把当前对话写回服务端，重新打开这条文稿时能看到之前的聊天。 */
+function persistHistory(): void {
+  const id = props.transcriptId;
+  if (!id) return;
+  const payload = turns.value
+    .filter((turn) => turn.content.trim())
+    .map((turn) => ({ role: turn.role, content: turn.content }));
+  void api.bili.saveChatHistory(id, payload).catch(() => {
+    // 写回失败不影响当前对话，下次发送时会再写一次
+  });
+}
+
+async function loadHistory(id: string): Promise<void> {
+  resetChat();
+  if (!id) return;
+  try {
+    const res = await api.bili.chatHistory(id);
+    if (props.transcriptId !== id || streaming.value) return;
+    const restored: AiTurn[] = [];
+    for (const turn of res.turns ?? []) {
+      const content = String(turn.content ?? '').trim();
+      if (!content) continue;
+      restored.push({ role: turn.role === 'assistant' ? 'assistant' : 'user', content });
+    }
+    turns.value = restored;
+    autoFollow.value = true;
+    scrollChat(true);
+  } catch {
+    // 没有历史记录或读取失败时保持空白，不影响新对话
+  }
+}
+
+/** 新对话：清空界面，同时清掉服务端保存的历史。 */
+function newChat(): void {
+  resetChat();
+  persistHistory();
+}
+
+watch(() => props.transcriptId, (id) => void loadHistory(id), { immediate: true });
 
 async function ask(text?: string): Promise<void> {
   if (streaming.value) return;
@@ -130,6 +168,7 @@ async function ask(text?: string): Promise<void> {
       },
       controller.value.signal,
     );
+    persistHistory();
   } catch (err) {
     if ((err as Error).name === 'AbortError') {
       ElMessage.info('已停止，保留已经生成的内容');
@@ -206,7 +245,7 @@ onUnmounted(() => controller.value?.abort());
       <h3>AI 总结</h3>
       <div class="ai-head-right">
         <span class="ai-meta">基于当前文字稿 · 支持多轮追问 · 结果单独保存</span>
-        <el-button text size="small" :disabled="!turns.length && !streaming" @click="resetChat">新对话</el-button>
+        <el-button text size="small" :disabled="!turns.length && !streaming" @click="newChat">新对话</el-button>
       </div>
     </div>
 

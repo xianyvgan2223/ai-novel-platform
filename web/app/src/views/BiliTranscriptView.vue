@@ -3,7 +3,7 @@ defineOptions({ name: 'BiliTranscriptView' });
 import { computed, nextTick, onActivated, onMounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
-  CopyDocument, Delete, Download, Edit, Folder, FolderAdd, Link, Rank, Refresh, Setting, VideoPlay, VideoPause,
+  CopyDocument, Delete, Download, Edit, Folder, FolderAdd, Link, Rank, Refresh, Setting, Switch, VideoPlay, VideoPause,
 } from '@element-plus/icons-vue';
 import { api, formatTime } from '@/api';
 import type {
@@ -13,6 +13,8 @@ import type {
 import PageHeader from '@/components/PageHeader.vue';
 import RichText from '@/components/RichText.vue';
 import BiliAiSummary from '@/components/bili/BiliAiSummary.vue';
+import BiliMergeDownloadDialog from '@/components/bili/BiliMergeDownloadDialog.vue';
+import BiliWordReplaceDialog from '@/components/bili/BiliWordReplaceDialog.vue';
 import BiliSummarySettingsDrawer from '@/components/bili/BiliSummarySettingsDrawer.vue';
 import { loadBiliSummarySettings } from '@/views/bili/biliSettings';
 
@@ -65,16 +67,74 @@ async function resolveVideo() {
   summaryViewer.value = false;
   summaryDetail.value = null;
   try {
-    const info = await api.bili.resolve(input.value.trim());
+    const raw = input.value.trim();
+    const info = await api.bili.resolve(raw);
     video.value = info;
     pageIndex.value = 0;
     pageListPage.value = 1;
     subtitles.value = info.subtitles;
     selectedLan.value = info.subtitles[0]?.lan ?? '';
+    rememberResolved(info, raw);
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : String(err));
   } finally {
     resolving.value = false;
+  }
+}
+
+/* ── 解析历史（BV 号，保存在浏览器本地）── */
+
+const RESOLVE_HISTORY_KEY = 'bili.resolveHistory.v1';
+const RESOLVE_HISTORY_LIMIT = 8;
+interface ResolveHistoryItem {
+  bvid: string;
+  title: string;
+  input: string;
+  at: number;
+}
+const resolveHistory = ref<ResolveHistoryItem[]>([]);
+
+function loadResolveHistory(): void {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(RESOLVE_HISTORY_KEY) ?? '[]');
+    if (!Array.isArray(parsed)) return;
+    resolveHistory.value = parsed
+      .filter((item): item is ResolveHistoryItem => Boolean(item) && typeof item.bvid === 'string')
+      .slice(0, RESOLVE_HISTORY_LIMIT);
+  } catch {
+    resolveHistory.value = [];
+  }
+}
+
+function rememberResolved(info: BiliVideoInfo, rawInput: string): void {
+  const entry: ResolveHistoryItem = {
+    bvid: info.bvid,
+    title: info.title,
+    input: rawInput,
+    at: Date.now(),
+  };
+  const next = [entry, ...resolveHistory.value.filter((item) => item.bvid !== entry.bvid)]
+    .slice(0, RESOLVE_HISTORY_LIMIT);
+  resolveHistory.value = next;
+  try {
+    localStorage.setItem(RESOLVE_HISTORY_KEY, JSON.stringify(next));
+  } catch {
+    // 隐私模式 / 存储已满时忽略，不影响解析
+  }
+}
+
+function useHistory(item: ResolveHistoryItem): void {
+  if (resolving.value || extracting.value) return;
+  input.value = item.bvid;
+  void resolveVideo();
+}
+
+function clearResolveHistory(): void {
+  resolveHistory.value = [];
+  try {
+    localStorage.removeItem(RESOLVE_HISTORY_KEY);
+  } catch {
+    // 忽略
   }
 }
 
@@ -493,6 +553,50 @@ async function downloadTranscript(item: BiliTranscriptSummary) {
   }
 }
 
+/** 合并下载：先在弹窗里调整顺序，再合成一个 txt */
+const mergingDownload = ref(false);
+const mergeDialogVisible = ref(false);
+const mergeItems = ref<BiliTranscriptSummary[]>([]);
+
+function fileStamp(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}`
+    + `-${pad(date.getHours())}${pad(date.getMinutes())}`;
+}
+
+function openMergeDialog(): void {
+  const source = selectedCount.value
+    ? transcriptList.value.filter((item) => selectedIds.value.includes(item.id))
+    : currentList.value;
+  const summaries = source.filter((item) => kindOf(item) === 'summary');
+  if (!summaries.length) {
+    ElMessage.warning('没有可合并的 AI 总结：先勾选几条，或切到「AI 总结」筛选');
+    return;
+  }
+  mergeItems.value = summaries;
+  mergeDialogVisible.value = true;
+}
+
+async function runMergeDownload(items: BiliTranscriptSummary[]): Promise<void> {
+  if (mergingDownload.value || !items.length) return;
+  mergingDownload.value = true;
+  try {
+    const parts: string[] = [];
+    for (const item of items) {
+      const detail = await api.bili.transcript(item.id);
+      const title = detail.title || item.title || 'AI 总结';
+      parts.push(`【${title}】\n${String(detail.text ?? '').trim()}`);
+    }
+    const separator = '\n\n' + '-'.repeat(40) + '\n\n';
+    saveTextFile(`AI总结合集-${fileStamp(new Date())}`, parts.join(separator));
+    ElMessage.success(`已合并下载 ${items.length} 篇 AI 总结`);
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : String(err));
+  } finally {
+    mergingDownload.value = false;
+  }
+}
+
 let controller: AbortController | null = null;
 const resultBox = ref<HTMLElement | null>(null);
 const resultAutoFollow = ref(true);
@@ -634,6 +738,52 @@ function downloadTxt() {
   saveTextFile(title, result.value);
 }
 
+/* ── 词替换 ── */
+
+const replaceVisible = ref(false);
+const replaceScope = ref<'result' | 'viewer'>('result');
+const replaceText = computed(() =>
+  replaceScope.value === 'viewer' ? (transcriptDetail.value?.text ?? '') : result.value,
+);
+
+function openReplace(scope: 'result' | 'viewer'): void {
+  replaceScope.value = scope;
+  replaceVisible.value = true;
+}
+
+/** 替换结果回写：当前结果区同时覆盖已保存的那条文稿 */
+async function applyReplace(next: string): Promise<void> {
+  if (replaceScope.value === 'viewer') {
+    const detail = transcriptDetail.value;
+    if (!detail) return;
+    try {
+      const saved = await api.bili.updateTranscriptText(detail.id, next);
+      transcriptDetail.value = saved;
+      if (viewingTranscriptId.value === detail.id) {
+        result.value = next;
+      }
+      void loadTranscripts();
+      ElMessage.success('已替换并保存');
+    } catch (err) {
+      ElMessage.error(err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
+  result.value = next;
+  if (!viewingTranscriptId.value) {
+    ElMessage.success('已替换；这条文稿还没有保存到服务端');
+    return;
+  }
+  try {
+    await api.bili.updateTranscriptText(viewingTranscriptId.value, next);
+    void loadTranscripts();
+    ElMessage.success('已替换并保存');
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : String(err));
+  }
+}
+
 /* ── SESSDATA 设置 ── */
 
 const settingsOpen = ref(false);
@@ -689,6 +839,7 @@ function formatDuration(seconds: number): string {
 }
 
 onMounted(() => {
+  loadResolveHistory();
   void loadSettings();
   void loadTranscripts();
   void loadFolders();
@@ -740,6 +891,22 @@ onActivated(() => {
             >
               解析
             </el-button>
+          </div>
+
+          <div v-if="resolveHistory.length" class="history-strip">
+            <span class="history-label">最近搜索</span>
+            <button
+              v-for="item in resolveHistory"
+              :key="item.bvid"
+              type="button"
+              class="chip history-chip"
+              :title="item.title"
+              :disabled="resolving || extracting"
+              @click="useHistory(item)"
+            >
+              {{ item.bvid }}
+            </button>
+            <button type="button" class="history-clear" @click="clearResolveHistory">清空</button>
           </div>
 
           <template v-if="video">
@@ -869,6 +1036,7 @@ onActivated(() => {
 
         <div v-if="result && !extracting" class="card-foot">
           <div class="row-gap">
+            <el-button :icon="Switch" @click="openReplace('result')">词替换</el-button>
             <el-button :icon="CopyDocument" @click="copyResult">复制全文</el-button>
             <el-button :icon="Download" @click="downloadTxt">下载 txt</el-button>
           </div>
@@ -878,7 +1046,7 @@ onActivated(() => {
 
     <!-- AI 总结：基于当前文字稿，支持多轮追问，结果单独保存 -->
     <BiliAiSummary
-      v-if="result && !extracting"
+      v-if="result && !extracting && !transcriptViewer"
       :transcript-id="aiTranscriptId"
       :title="aiTranscriptTitle"
       @saved="onSummarySaved"
@@ -969,6 +1137,16 @@ onActivated(() => {
               <el-option label="移到未分类" value="__none__" />
               <el-option v-for="folder in folders" :key="folder.id" :label="folder.name" :value="folder.id" />
             </el-select>
+
+            <el-button
+              size="small"
+              :icon="Download"
+              :loading="mergingDownload"
+              title="调整顺序后把选中的 AI 总结合并成一个 txt；未勾选时合并当前列表里的全部 AI 总结"
+              @click="openMergeDialog"
+            >
+              合并下载
+            </el-button>
 
             <div class="kind-tabs">
               <button type="button" :class="{ on: kindFilter === 'all' }" @click="kindFilter = 'all'">全部</button>
@@ -1095,6 +1273,7 @@ onActivated(() => {
         />
       </template>
       <template #footer>
+        <el-button :icon="Switch" @click="openReplace('viewer')">词替换</el-button>
         <el-button :icon="CopyDocument" @click="copyViewerTranscript">复制全文</el-button>
         <el-button :icon="Download" @click="downloadViewerTranscript">下载 txt</el-button>
         <el-button type="primary" @click="transcriptViewer = false">关闭</el-button>
@@ -1126,6 +1305,16 @@ onActivated(() => {
         <el-button type="primary" @click="summaryViewer = false">关闭</el-button>
       </template>
     </el-drawer>
+
+    <!-- 文字稿词替换 -->
+    <BiliWordReplaceDialog v-model="replaceVisible" :text="replaceText" @apply="applyReplace" />
+
+    <!-- 合并下载：调整顺序后合成一个 txt -->
+    <BiliMergeDownloadDialog
+      v-model="mergeDialogVisible"
+      :items="mergeItems"
+      @confirm="runMergeDownload"
+    />
   </div>
 </template>
 
@@ -1150,6 +1339,36 @@ onActivated(() => {
 }
 
 .input-row .el-input { flex: 1; }
+
+.history-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.history-label {
+  font-size: 11px;
+  color: var(--ink-4);
+}
+
+.history-chip {
+  padding: 3px 9px;
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+}
+
+.history-clear {
+  padding: 3px 6px;
+  border: none;
+  background: transparent;
+  color: var(--ink-4);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.history-clear:hover { color: var(--ink-2); }
 
 .video-info {
   margin-top: 18px;

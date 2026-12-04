@@ -175,6 +175,58 @@ public class BiliController {
         return Api.ok(transcriptStore.get(id));
     }
 
+    /** 词替换后回写文字稿正文（只改这一条记录，不新建）。 */
+    @PutMapping("/transcripts/{id}/text")
+    public Map<String, Object> updateTranscriptText(@PathVariable("id") String id,
+                                                    @RequestBody(required = false) Map<String, Object> body) {
+        Map<String, Object> payload = body == null ? Map.of() : body;
+        String text = payload.get("text") == null ? "" : String.valueOf(payload.get("text"));
+        if (text.isBlank()) {
+            throw new ApiException(400, "替换后的文稿不能为空");
+        }
+        return Api.ok(transcriptStore.updateText(id, text));
+    }
+
+    /** 读取这条文稿之前的 AI 对话记录。 */
+    @GetMapping("/transcripts/{id}/chat")
+    public Map<String, Object> chatHistory(@PathVariable("id") String id) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("turns", transcriptStore.chatHistory(id));
+        return Api.ok(data);
+    }
+
+    /** 保存这条文稿的 AI 对话记录（前端每轮结束后回写）。 */
+    @PutMapping("/transcripts/{id}/chat")
+    public Map<String, Object> saveChatHistory(@PathVariable("id") String id,
+                                               @RequestBody(required = false) Map<String, Object> body) {
+        Map<String, Object> payload = body == null ? Map.of() : body;
+        List<Map<String, Object>> turns = new ArrayList<>();
+        if (payload.get("turns") instanceof List<?> list) {
+            for (Object item : list) {
+                if (!(item instanceof Map<?, ?> map)) {
+                    continue;
+                }
+                String content = map.get("content") == null ? "" : String.valueOf(map.get("content"));
+                if (content.isBlank()) {
+                    continue;
+                }
+                Map<String, Object> turn = new LinkedHashMap<>();
+                turn.put("role", "assistant".equals(strOf(map.get("role"))) ? "assistant" : "user");
+                turn.put("content", content);
+                turns.add(turn);
+            }
+        }
+        // 只保留最近 200 轮，避免文件无限增长
+        if (turns.size() > 200) {
+            turns = new ArrayList<>(turns.subList(turns.size() - 200, turns.size()));
+        }
+        transcriptStore.saveChatHistory(id, turns);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("saved", true);
+        data.put("turns", turns.size());
+        return Api.ok(data);
+    }
+
     @DeleteMapping("/transcripts/{id}")
     public Map<String, Object> deleteTranscript(@PathVariable("id") String id) {
         boolean deleted = transcriptStore.delete(id);

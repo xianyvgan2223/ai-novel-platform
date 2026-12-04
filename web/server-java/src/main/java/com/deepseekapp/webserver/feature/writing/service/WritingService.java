@@ -425,11 +425,10 @@ public class WritingService {
             return dotEnvValues;
         }
         Map<String, String> values = new HashMap<>();
-        String userDir = System.getProperty("user.dir");
+        Path base = AppProperties.baseDir();
         List<Path> candidates = List.of(
-                Path.of(userDir, "..", "server", ".env"),
-                Path.of(userDir, ".env"),
-                Path.of(userDir, "..", ".env"));
+                base.resolve(".env"),
+                base.resolve("..").resolve("server").resolve(".env"));
         for (Path candidate : candidates) {
             if (!Files.isRegularFile(candidate)) {
                 continue;

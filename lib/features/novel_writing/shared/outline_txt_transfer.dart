@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../../../core/utils/txt_codec.dart';
 import 'domain/character_profile.dart';
 import 'outline_event_syntax.dart';
 import 'outline_text_sync.dart';
@@ -22,7 +23,7 @@ import 'outline_text_sync.dart';
 /// 没有影响（导入端会剥掉）。
 
 /// UTF-8 BOM 字节（导出一律带；导入自动剥）。
-const List<int> kOutlineTxtUtf8Bom = <int>[0xEF, 0xBB, 0xBF];
+const List<int> kOutlineTxtUtf8Bom = kTxtUtf8Bom;
 
 /// v2 结构化格式的文件头（第一行非空内容必须与它完全一致才按结构化解析）。
 const String kOutlineTxtMagic = '# DeepSeek 大纲导出 v2';
@@ -389,20 +390,11 @@ String _titleFromBookLine(String content) {
 /// 不认识编码时抛 [OutlineTxtImportException]，提示用户另存为 UTF-8；
 /// 空文件同样抛异常。返回值可能含 CRLF，统一交给 [parseOutlineTxtDocument]。
 String decodeOutlineTxtBytes(List<int> bytes) {
-  if (bytes.isEmpty) {
-    throw const OutlineTxtImportException('txt 文件是空的');
+  try {
+    return decodeTxtBytes(bytes);
+  } on TxtDecodeException catch (e) {
+    throw OutlineTxtImportException(e.message);
   }
-  final data = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
-  if (_hasPrefix(data, kOutlineTxtUtf8Bom)) {
-    return _decodeUtf8(data, 3);
-  }
-  if (_hasPrefix(data, const <int>[0xFF, 0xFE])) {
-    return _decodeUtf16(data, 2, littleEndian: true);
-  }
-  if (_hasPrefix(data, const <int>[0xFE, 0xFF])) {
-    return _decodeUtf16(data, 2, littleEndian: false);
-  }
-  return _decodeUtf8(data, 0);
 }
 
 /// 导入正文规范化：去残留 BOM 字符、`\r\n`/`\r` → `\n`、去首尾空白，
@@ -597,34 +589,4 @@ String _firstNonEmptyLine(String text) {
     if (trimmed.isNotEmpty) return trimmed;
   }
   return '';
-}
-
-bool _hasPrefix(Uint8List data, List<int> prefix) {
-  if (data.length < prefix.length) return false;
-  for (var i = 0; i < prefix.length; i++) {
-    if (data[i] != prefix[i]) return false;
-  }
-  return true;
-}
-
-String _decodeUtf8(Uint8List data, int offset) {
-  try {
-    return utf8.decode(data.sublist(offset));
-  } on FormatException {
-    throw const OutlineTxtImportException(
-      '文件不是 UTF-8 / UTF-16 编码，请用记事本另存为 UTF-8 后再导入',
-    );
-  }
-}
-
-String _decodeUtf16(Uint8List data, int offset, {required bool littleEndian}) {
-  final units = <int>[];
-  for (var i = offset; i + 1 < data.length; i += 2) {
-    units.add(
-      littleEndian
-          ? data[i] | (data[i + 1] << 8)
-          : (data[i] << 8) | data[i + 1],
-    );
-  }
-  return String.fromCharCodes(units);
 }

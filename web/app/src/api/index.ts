@@ -168,6 +168,20 @@ export const api = {
     /** 删除一条文稿（原文稿或 AI 总结） */
     deleteTranscript: (id: string) =>
       del<{ id: string; deleted: boolean }>('/api/bili/transcripts/' + encodeURIComponent(id)),
+    /** 词替换后回写文字稿正文 */
+    updateTranscriptText: (id: string, text: string) =>
+      put<BiliTranscriptDetail>('/api/bili/transcripts/' + encodeURIComponent(id) + '/text', { text }),
+    /** 读取这条文稿之前的 AI 对话记录 */
+    chatHistory: (id: string) =>
+      get<{ turns: Array<{ role: string; content: string }> }>(
+        '/api/bili/transcripts/' + encodeURIComponent(id) + '/chat',
+      ),
+    /** 保存这条文稿的 AI 对话记录（每轮结束后回写） */
+    saveChatHistory: (id: string, turns: Array<{ role: string; content: string }>) =>
+      put<{ saved: boolean; turns: number }>(
+        '/api/bili/transcripts/' + encodeURIComponent(id) + '/chat',
+        { turns },
+      ),
     /** SSE：基于当前文稿进行 AI 总结 / 多轮追问 */
     chat: (
       id: string,

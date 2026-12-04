@@ -18,10 +18,14 @@ migrate_working_dir/
 *.iws
 .idea/
 
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
-#.vscode/
+# 编辑器/工具本地配置目录（每台机器不同，不纳入版本管理）
+.vscode/
+.trae/
+
+# 本地密钥配置（MySQL 密码、API Key 等，绝不入库）
+.env
+.env.local
+.env.*.local
 
 # Flutter/Dart/Pub related
 **/doc/api/
