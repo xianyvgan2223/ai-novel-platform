@@ -182,6 +182,24 @@ class ReaderStore {
     });
   }
 
+  /// 批量删除（书架多选删除）。一次写完索引，避免逐条删除时反复读写。
+  Future<void> deleteMany(Iterable<String> ids) {
+    return _locked(() async {
+      final targets = <String>{for (final id in ids) _safeId(id)};
+      if (targets.isEmpty) return;
+      final books = await _readIndex();
+      books.removeWhere((book) => targets.contains(book.id));
+      final dir = await _booksDir();
+      for (final id in targets) {
+        final file = File('${dir.path}/$id.txt');
+        if (await file.exists()) {
+          await file.delete();
+        }
+      }
+      await _writeIndex(books);
+    });
+  }
+
   /// 按给定顺序合并多本书，生成一本新书（来源标记为「合并」）。
   Future<ReaderBook> merge({
     required List<ReaderBook> books,

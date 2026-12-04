@@ -50,3 +50,74 @@ String buildMergedReaderText(List<({String title, String content})> parts) {
   }
   return blocks.join(kReaderMergeSeparator);
 }
+
+/// 把长正文切成适合懒加载的文本块（滑动阅读用）。
+///
+/// 优先按空行分段，再把相邻小段合并到约 [maxChars] 字；单段超长时在
+/// 句号 / 换行处继续切开。这样列表只构建可见块，几十万字也不会一次性排版。
+List<String> splitReaderTextIntoBlocks(String text, {int maxChars = 1200}) {
+  final clean = text.trim();
+  if (clean.isEmpty) return const <String>[];
+  final limit = maxChars < 1 ? 1 : maxChars;
+  final paragraphs = clean.split(RegExp(r'\n\s*\n'));
+  final blocks = <String>[];
+  final buffer = StringBuffer();
+
+  void flush() {
+    final value = buffer.toString().trim();
+    if (value.isNotEmpty) blocks.add(value);
+    buffer.clear();
+  }
+
+  for (final raw in paragraphs) {
+    final paragraph = raw.trim();
+    if (paragraph.isEmpty) continue;
+    if (paragraph.length > limit) {
+      flush();
+      blocks.addAll(_splitLongParagraph(paragraph, limit));
+      continue;
+    }
+    if (buffer.isNotEmpty && buffer.length + paragraph.length + 2 > limit) {
+      flush();
+    }
+    if (buffer.isNotEmpty) buffer.write('\n\n');
+    buffer.write(paragraph);
+  }
+  flush();
+  return blocks;
+}
+
+Iterable<String> _splitLongParagraph(String text, int limit) sync* {
+  var rest = text;
+  while (rest.length > limit) {
+    final window = rest.substring(0, limit);
+    final cut = _lastNaturalBreak(window);
+    final end = cut > limit ~/ 3 ? cut + 1 : limit;
+    final part = rest.substring(0, end).trimRight();
+    if (part.isNotEmpty) yield part;
+    rest = rest.substring(end).trimLeft();
+  }
+  final last = rest.trim();
+  if (last.isNotEmpty) yield last;
+}
+
+/// 在窗口里找最后一个适合断句的字符（换行 / 中文句末标点）。
+int _lastNaturalBreak(String window) {
+  var best = -1;
+  for (final marker in const <String>[
+    '\n',
+    '。',
+    '！',
+    '？',
+    '；',
+    '…',
+    '.',
+    '!',
+    '?',
+    ';',
+  ]) {
+    final index = window.lastIndexOf(marker);
+    if (index > best) best = index;
+  }
+  return best;
+}

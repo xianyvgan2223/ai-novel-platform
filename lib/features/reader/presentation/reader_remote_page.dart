@@ -23,8 +23,12 @@ class _ReaderRemotePageState extends State<ReaderRemotePage> {
 
   ReaderRemoteClient? _client;
   List<ReaderRemoteTranscript> _items = const <ReaderRemoteTranscript>[];
+  List<ReaderRemoteFolder> _folders = const <ReaderRemoteFolder>[];
   final Set<String> _selected = <String>{};
   Set<String> _downloadedIds = <String>{};
+
+  /// 'all' / '__none__' / 文件夹 id
+  String _activeFolder = 'all';
 
   bool _connecting = true;
   bool _downloading = false;
@@ -37,8 +41,17 @@ class _ReaderRemotePageState extends State<ReaderRemotePage> {
     _connect();
   }
 
+  /// 当前文件夹下要展示的文稿。
+  List<ReaderRemoteTranscript> get _visibleItems {
+    if (_activeFolder == 'all') return _items;
+    if (_activeFolder == '__none__') {
+      return _items.where((item) => item.folderId.isEmpty).toList();
+    }
+    return _items.where((item) => item.folderId == _activeFolder).toList();
+  }
+
   List<ReaderRemoteTranscript> get _selectable =>
-      _items.where((item) => !_downloadedIds.contains(item.id)).toList();
+      _visibleItems.where((item) => !_downloadedIds.contains(item.id)).toList();
 
   bool get _allSelected {
     final list = _selectable;
@@ -62,13 +75,26 @@ class _ReaderRemotePageState extends State<ReaderRemotePage> {
       if (!mounted) return;
       setState(() => _progress = '正在读取文稿列表…');
       final items = await client.listTranscripts();
+      // 文件夹是辅助筛选信息：旧版后端没有这个接口时仍允许下载文稿。
+      List<ReaderRemoteFolder> folders;
+      try {
+        folders = await client.listFolders();
+      } catch (_) {
+        folders = const <ReaderRemoteFolder>[];
+      }
       final downloaded = await _store.remoteIds();
       if (!mounted) return;
       setState(() {
         _client = client;
         _items = items;
+        _folders = folders;
         _downloadedIds = downloaded;
         _selected.removeWhere(downloaded.contains);
+        if (_activeFolder != 'all' &&
+            _activeFolder != '__none__' &&
+            !folders.any((folder) => folder.id == _activeFolder)) {
+          _activeFolder = 'all';
+        }
         _connecting = false;
       });
     } catch (e) {
@@ -100,10 +126,28 @@ class _ReaderRemotePageState extends State<ReaderRemotePage> {
     });
   }
 
+  void _selectFolder(String id) {
+    if (_activeFolder == id) return;
+    setState(() {
+      _activeFolder = id;
+      // 切换文件夹后清空勾选，避免把看不见的文稿一起下载。
+      _selected.clear();
+    });
+  }
+
+  String _folderLabel(String id) {
+    if (_folders.isEmpty) return '';
+    if (id.isEmpty) return '未分类';
+    for (final folder in _folders) {
+      if (folder.id == id) return folder.name;
+    }
+    return '';
+  }
+
   Future<void> _downloadSelected() async {
     final client = _client;
     if (client == null || _selected.isEmpty || _downloading) return;
-    final targets = _items
+    final targets = _visibleItems
         .where((item) => _selected.contains(item.id))
         .toList();
     if (targets.isEmpty) return;
@@ -254,11 +298,13 @@ class _ReaderRemotePageState extends State<ReaderRemotePage> {
         ),
       );
     }
+    final visible = _visibleItems;
     return Column(
       children: [
         _buildConnectionBar(context, p),
+        _buildFolderBar(p),
         Expanded(
-          child: _items.isEmpty
+          child: visible.isEmpty
               ? Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -270,12 +316,12 @@ class _ReaderRemotePageState extends State<ReaderRemotePage> {
                       ),
                       const SizedBox(height: 12),
                       Text(
-                        '电脑上还没有保存的文稿',
+                        _items.isEmpty ? '电脑上还没有保存的文稿' : '这个文件夹里没有文稿',
                         style: TextStyle(fontSize: 13, color: p.textTertiary),
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        '先在网页端「B站视频转文字」提取并保存',
+                        _items.isEmpty ? '先在网页端「B站视频转文字」提取并保存' : '换一个文件夹看看',
                         style: TextStyle(fontSize: 11.5, color: p.textTertiary),
                       ),
                     ],
@@ -288,10 +334,10 @@ class _ReaderRemotePageState extends State<ReaderRemotePage> {
                     16,
                     12 + MediaQuery.paddingOf(context).bottom,
                   ),
-                  itemCount: _items.length,
+                  itemCount: visible.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (context, index) =>
-                      _buildItem(context, p, _items[index]),
+                      _buildItem(context, p, visible[index]),
                 ),
         ),
         if (_items.isNotEmpty) _buildBottomBar(context, p),
@@ -338,10 +384,68 @@ class _ReaderRemotePageState extends State<ReaderRemotePage> {
           ),
           const SizedBox(width: 8),
           Text(
-            '${_items.length} 条',
+            _activeFolder == 'all'
+                ? '${_items.length} 条'
+                : '${_visibleItems.length}/${_items.length} 条',
             style: TextStyle(fontSize: 11.5, color: p.textTertiary),
           ),
         ],
+      ),
+    );
+  }
+
+  /// 文稿文件夹快速筛选条（横向滚动，按文件夹定位）。
+  Widget _buildFolderBar(AppPalette p) {
+    if (_folders.isEmpty) return const SizedBox.shrink();
+    var uncategorized = 0;
+    final counts = <String, int>{};
+    for (final item in _items) {
+      if (item.folderId.isEmpty) {
+        uncategorized++;
+      } else {
+        counts[item.folderId] = (counts[item.folderId] ?? 0) + 1;
+      }
+    }
+    final entries = <({String id, String label, int count})>[
+      (id: 'all', label: '全部', count: _items.length),
+      if (uncategorized > 0)
+        (id: '__none__', label: '未分类', count: uncategorized),
+      for (final folder in _folders)
+        (id: folder.id, label: folder.name, count: counts[folder.id] ?? 0),
+    ];
+
+    return SizedBox(
+      height: 44,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+        itemCount: entries.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (context, index) {
+          final entry = entries[index];
+          final selected = _activeFolder == entry.id;
+          return InkWell(
+            borderRadius: BorderRadius.circular(999),
+            onTap: _downloading ? null : () => _selectFolder(entry.id),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: selected ? p.accentSoft : p.surface,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: selected ? p.accent : p.border),
+              ),
+              child: Text(
+                '${entry.label} ${entry.count}',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                  color: selected ? p.accent : p.textSecondary,
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -354,6 +458,7 @@ class _ReaderRemotePageState extends State<ReaderRemotePage> {
     final downloaded = _downloadedIds.contains(item.id);
     final selected = _selected.contains(item.id);
     final summary = item.isSummary;
+    final folder = _folderLabel(item.folderId);
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -426,6 +531,7 @@ class _ReaderRemotePageState extends State<ReaderRemotePage> {
                     Text(
                       '${item.chars} 字'
                       '${item.part.isNotEmpty ? ' · ${item.part}' : ''}'
+                      '${folder.isNotEmpty ? ' · $folder' : ''}'
                       '${item.createdAt > 0 ? ' · ${readerFormatDate(item.createdTime)}' : ''}'
                       '${downloaded ? ' · 已在书架' : ''}',
                       maxLines: 1,

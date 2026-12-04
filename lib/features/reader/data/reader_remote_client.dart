@@ -21,12 +21,34 @@ class ReaderRemoteException implements Exception {
   String toString() => message;
 }
 
+/// 网页端的一个文稿文件夹。
+class ReaderRemoteFolder {
+  final String id;
+  final String name;
+  final int createdAt;
+
+  const ReaderRemoteFolder({
+    required this.id,
+    required this.name,
+    required this.createdAt,
+  });
+
+  static ReaderRemoteFolder fromJson(Map<String, dynamic> json) {
+    return ReaderRemoteFolder(
+      id: (json['id'] ?? '').toString(),
+      name: (json['name'] ?? '').toString(),
+      createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 /// 网页端保存的一条 B站文稿（轻量元信息，不含正文）。
 class ReaderRemoteTranscript {
   final String id;
   final String title;
   final String kind;
   final String part;
+  final String folderId;
   final int chars;
   final int createdAt;
 
@@ -35,6 +57,7 @@ class ReaderRemoteTranscript {
     required this.title,
     required this.kind,
     required this.part,
+    required this.folderId,
     required this.chars,
     required this.createdAt,
   });
@@ -57,6 +80,7 @@ class ReaderRemoteTranscript {
       title: (json['title'] ?? '').toString(),
       kind: (json['kind'] ?? 'transcript').toString(),
       part: (json['part'] ?? '').toString(),
+      folderId: (json['folderId'] ?? '').toString(),
       chars: (json['chars'] as num?)?.toInt() ?? 0,
       createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
     );
@@ -122,6 +146,23 @@ class ReaderRemoteClient {
           if (item is Map)
             ReaderRemoteTranscript.fromJson(Map<String, dynamic>.from(item)),
       ].where((item) => item.id.isNotEmpty).toList();
+    } catch (e) {
+      _fail(e);
+    }
+  }
+
+  /// 网页端的文稿文件夹列表。
+  Future<List<ReaderRemoteFolder>> listFolders() async {
+    try {
+      final res = await _dio.get<dynamic>('/api/bili/folders');
+      final data = _unwrap(res);
+      final raw = data['folders'];
+      if (raw is! List) return const <ReaderRemoteFolder>[];
+      return <ReaderRemoteFolder>[
+        for (final item in raw)
+          if (item is Map)
+            ReaderRemoteFolder.fromJson(Map<String, dynamic>.from(item)),
+      ].where((folder) => folder.id.isNotEmpty).toList();
     } catch (e) {
       _fail(e);
     }

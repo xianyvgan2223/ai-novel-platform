@@ -31,10 +31,7 @@ void main() {
   group('decodeTxtBytes', () {
     test('UTF-8 BOM / UTF-16LE / UTF-16BE 都能读', () {
       const text = '第一章 起点\n第二段';
-      expect(
-        decodeTxtBytes(<int>[...kTxtUtf8Bom, ...utf8.encode(text)]),
-        text,
-      );
+      expect(decodeTxtBytes(<int>[...kTxtUtf8Bom, ...utf8.encode(text)]), text);
       expect(decodeTxtBytes(utf16Bytes(text, littleEndian: true)), text);
       expect(decodeTxtBytes(utf16Bytes(text, littleEndian: false)), text);
     });
@@ -110,6 +107,33 @@ void main() {
         '【有】\n正文',
       );
       expect(buildMergedReaderText([(title: '空', content: '')]), '');
+    });
+  });
+
+  group('长文切块', () {
+    test('相邻小段合并到限制以内，内容不丢', () {
+      final text = List<String>.generate(10, (i) => '第$i段内容').join('\n\n');
+      final blocks = splitReaderTextIntoBlocks(text, maxChars: 30);
+      expect(blocks.length, greaterThan(1));
+      for (final block in blocks) {
+        expect(block.length, lessThanOrEqualTo(30));
+      }
+      expect(blocks.join('\n\n'), text);
+    });
+
+    test('超长单段在句末继续切开', () {
+      final text = '这是一句测试。' * 100;
+      final blocks = splitReaderTextIntoBlocks(text, maxChars: 50);
+      expect(blocks.length, greaterThan(1));
+      for (final block in blocks) {
+        expect(block.length, lessThanOrEqualTo(50));
+        expect(block.endsWith('。'), isTrue);
+      }
+      expect(blocks.join(), text);
+    });
+
+    test('空文本返回空列表', () {
+      expect(splitReaderTextIntoBlocks('   '), isEmpty);
     });
   });
 }

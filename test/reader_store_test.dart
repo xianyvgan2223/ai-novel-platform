@@ -77,6 +77,19 @@ void main() {
     );
   });
 
+  test('批量删除只删选中的书', () async {
+    final a = await store.save(title: '甲', content: '内容甲');
+    final b = await store.save(title: '乙', content: '内容乙');
+    final c = await store.save(title: '丙', content: '内容丙');
+
+    await store.deleteMany([a.id, c.id]);
+
+    final list = await store.list();
+    expect(list.map((book) => book.id), [b.id]);
+    expect(await File('${tempDir.path}/books/${a.id}.txt').exists(), isFalse);
+    expect(await File('${tempDir.path}/books/${c.id}.txt').exists(), isFalse);
+  });
+
   test('空内容不允许保存', () async {
     expect(
       () => store.save(title: '空', content: '   '),

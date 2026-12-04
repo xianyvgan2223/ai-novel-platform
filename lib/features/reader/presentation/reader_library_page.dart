@@ -129,15 +129,21 @@ class _ReaderLibraryPageState extends State<ReaderLibraryPage> {
     await _load(showLoading: false);
   }
 
+  /// 进入多选模式；[initialId] 用于从长按某一本直接带选中状态进入。
+  void _startSelecting({String? initialId}) {
+    setState(() {
+      _selecting = true;
+      _selected.clear();
+      if (initialId != null) _selected.add(initialId);
+    });
+  }
+
   void _startMerge() {
     if (_books.length < 2) {
       _showMessage('书架里至少要有 2 个 txt 才能合并');
       return;
     }
-    setState(() {
-      _selecting = true;
-      _selected.clear();
-    });
+    _startSelecting();
   }
 
   void _cancelSelect() {
@@ -177,14 +183,17 @@ class _ReaderLibraryPageState extends State<ReaderLibraryPage> {
     await _load(showLoading: false);
   }
 
-  Future<void> _confirmDelete(ReaderBook book) async {
+  /// 批量删除选中的 txt。
+  Future<void> _deleteSelected() async {
+    final books = _books.where((book) => _selected.contains(book.id)).toList();
+    if (books.isEmpty) return;
     final p = context.palette;
     final ok = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: p.surface,
         title: Text(
-          '删除 txt',
+          '删除 ${books.length} 个 txt',
           style: TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.w600,
@@ -192,7 +201,7 @@ class _ReaderLibraryPageState extends State<ReaderLibraryPage> {
           ),
         ),
         content: Text(
-          '确定要从书架删除「${book.title}」吗？\n只删除手机里的这份副本，不影响电脑上的文稿。',
+          '确定要从书架删除这 ${books.length} 个 txt 吗？\n只删除手机里的副本，不影响电脑上的文稿。',
           style: TextStyle(fontSize: 13, height: 1.6, color: p.textSecondary),
         ),
         actions: [
@@ -210,12 +219,17 @@ class _ReaderLibraryPageState extends State<ReaderLibraryPage> {
     );
     if (ok != true) return;
     try {
-      await _store.delete(book.id);
-      _showMessage('已删除「${book.title}」');
+      await _store.deleteMany(books.map((book) => book.id));
+      _showMessage('已删除 ${books.length} 个 txt');
     } catch (e) {
       _showMessage('删除失败：$e');
+      return;
     }
     if (!mounted) return;
+    setState(() {
+      _selecting = false;
+      _selected.clear();
+    });
     await _load(showLoading: false);
   }
 
@@ -238,7 +252,7 @@ class _ReaderLibraryPageState extends State<ReaderLibraryPage> {
         scrolledUnderElevation: 0,
         centerTitle: true,
         title: Text(
-          _selecting ? '选择要合并的 txt' : '阅读',
+          _selecting ? '多选 txt' : '阅读',
           style: TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.w600,
@@ -276,7 +290,17 @@ class _ReaderLibraryPageState extends State<ReaderLibraryPage> {
                   ),
                 ),
               ]
-            : null,
+            : [
+                IconButton(
+                  tooltip: '多选',
+                  icon: Icon(
+                    Icons.checklist_rounded,
+                    size: 20,
+                    color: p.textPrimary,
+                  ),
+                  onPressed: _books.isEmpty ? null : () => _startSelecting(),
+                ),
+              ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(1),
           child: Divider(height: 1, color: p.border),
@@ -374,7 +398,7 @@ class _ReaderLibraryPageState extends State<ReaderLibraryPage> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    '勾选要合并的 txt（至少 2 个），下一步可以调整拼接顺序',
+                    '勾选要操作的 txt，可批量合并（至少 2 个）或删除',
                     style: TextStyle(fontSize: 11.5, color: p.textSecondary),
                   ),
                 ),
@@ -402,7 +426,7 @@ class _ReaderLibraryPageState extends State<ReaderLibraryPage> {
               const Spacer(),
               if (!_selecting && _books.isNotEmpty)
                 Text(
-                  '长按可删除',
+                  '长按可多选',
                   style: TextStyle(fontSize: 10.5, color: p.textTertiary),
                 ),
             ],
@@ -465,7 +489,9 @@ class _ReaderLibraryPageState extends State<ReaderLibraryPage> {
                   });
                 }
               : () => _openBook(book),
-          onLongPress: _selecting ? null : () => _confirmDelete(book),
+          onLongPress: _selecting
+              ? null
+              : () => _startSelecting(initialId: book.id),
           child: Container(
             padding: const EdgeInsets.fromLTRB(10, 12, 12, 12),
             decoration: BoxDecoration(
@@ -567,11 +593,34 @@ class _ReaderLibraryPageState extends State<ReaderLibraryPage> {
               ),
             ),
             SizedBox(
-              height: 40,
+              height: 36,
+              child: OutlinedButton(
+                onPressed: _selected.isEmpty ? null : _deleteSelected,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: p.danger,
+                  side: BorderSide(
+                    color: _selected.isEmpty
+                        ? p.border
+                        : p.danger.withValues(alpha: 0.45),
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: const Text('删除', style: TextStyle(fontSize: 12.5)),
+              ),
+            ),
+            const SizedBox(width: 8),
+            SizedBox(
+              height: 36,
               child: FilledButton(
                 onPressed: _selected.length < 2 ? null : _nextMergeStep,
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  visualDensity: VisualDensity.compact,
+                ),
                 child: Text(
-                  _selected.length < 2 ? '至少选 2 个' : '下一步（${_selected.length}）',
+                  _selected.length < 2 ? '合并' : '合并（${_selected.length}）',
+                  style: const TextStyle(fontSize: 12.5),
                 ),
               ),
             ),
